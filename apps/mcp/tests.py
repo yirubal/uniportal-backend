@@ -148,6 +148,27 @@ class AuthTests(McpTestCase):
 
 
 class ProtocolTests(McpTestCase):
+    def test_initialize_accepts_both_url_formats_without_redirect(self):
+        for suffix in ('', '/'):
+            for bearer in (False, True):
+                with self.subTest(suffix=suffix, bearer=bearer):
+                    path_token = 'bearer' if bearer else TOKEN
+                    headers = {'HTTP_AUTHORIZATION': f'Bearer {TOKEN}'} if bearer else {}
+                    response = self.rpc('initialize', {'protocolVersion': '2025-06-18'},
+                                        url=f'/mcp/{path_token}{suffix}', **headers)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn('Location', response)
+                    self.assertEqual(response.json()['result']['protocolVersion'], '2025-06-18')
+
+    def test_slashless_endpoint_preserves_auth_and_method_restrictions(self):
+        self.assertEqual(self.rpc('ping', url=f'/mcp/{WRONG_TOKEN}').status_code, 404)
+        with self.settings(MCP_TOKEN=''):
+            self.assertEqual(self.rpc('ping', url=f'/mcp/{TOKEN}').status_code, 404)
+        for method in ('get', 'delete'):
+            response = getattr(self.client, method)(f'/mcp/{TOKEN}')
+            self.assertEqual(response.status_code, 405)
+            self.assertEqual(response['Allow'], 'POST')
+
     def test_initialize_defaults_to_latest_version(self):
         result = self.rpc('initialize', {'protocolVersion': '2099-01-01'}).json()['result']
         self.assertEqual(result['protocolVersion'], '2025-06-18')
