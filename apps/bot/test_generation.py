@@ -147,6 +147,45 @@ class PracticePaperGenerationTests(TestCase):
         with self.assertRaises(ValueError):
             _validate_generated_questions(rows(), SOURCE, 1, {**self.options, 'question_type': 'essay'})
 
+    def test_ocr_quote_spacing_is_resolved_to_original_source_text(self):
+        source = 'Leadershipinvolves guiding people to ward shared goals.'
+        output = rows()
+        cleaned = _validate_generated_questions(output, source, 1, self.options)
+        self.assertEqual(cleaned[0]['source_quote'], source)
+        self.assertIn(cleaned[0]['source_quote'], source)
+        # Revalidation of cached batches must preserve the exact original span.
+        self.assertEqual(_validate_generated_questions(cleaned, source, 1, self.options), cleaned)
+
+    def test_citation_matching_never_repairs_changed_facts_or_spelling(self):
+        output = rows()
+        for quote in (
+            'Leadership involves directing people toward shared goals.',
+            'Leadership involves guiding 20 people toward shared goals.',
+            'leadership involves guiding people toward shared goals.',
+            'Leadership involves guiding people toward shared goals!',
+            'Leadership ... shared goals.',
+            ' ' * 25, 'L' + ' ' * 25 + 'g',
+        ):
+            with self.subTest(quote=quote), self.assertRaises(ValueError):
+                output[0]['source_quote'] = quote
+                _validate_generated_questions(output, SOURCE, 1, self.options)
+
+    def test_oversized_original_source_span_is_rejected(self):
+        source = SOURCE.replace('guiding ', 'guiding' + ' ' * 1000)
+        with self.assertRaisesMessage(ValueError, 'length limit'):
+            _validate_generated_questions(rows(), source, 1, self.options)
+
+    def test_worker_saves_original_ocr_excerpt_after_spacing_match(self):
+        source = 'Leadershipinvolves guiding people to ward shared goals.'
+        self.resource.extracted_text = source
+        self.resource.save()
+        job = self.queue()
+        self.process()
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'processed')
+        self.assertEqual(job.draft_questions.get().source_quote, source)
+        self.assertFalse(job.draft_questions.get().is_active)
+
     def test_each_supported_question_type_has_reviewable_answer_shape(self):
         for kind in ('mcq', 'true_false', 'fill_blank', 'essay', 'matching'):
             output = deepcopy(rows())

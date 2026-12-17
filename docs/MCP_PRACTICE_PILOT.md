@@ -22,7 +22,9 @@ Queue these sequentially, examining each completed paper before creating the nex
 Total: 100 draft questions in four inactive papers. This is not authorization to
 launch the remaining 107-course rollout. Actual source ranges and focus must be
 selected after reading the module; these suggested titles are not evidence of full
-syllabus coverage. No live pilot jobs have been queued as part of implementation.
+syllabus coverage. No live pilot jobs were queued during implementation. The first
+two live attempts (jobs 1 and 2, papers 24 and 25) subsequently failed excerpt
+validation with zero saved questions; both papers remain inactive.
 
 ## MCP contract
 
@@ -82,7 +84,10 @@ semantically equivalent questions. Courses with more than `AI_MAX_QUESTIONS`
 existing questions require manual review rather than an unbounded prompt.
 
 Output must match the requested count/type and include answer suggestions,
-explanations and excerpts found in the source snapshot. An excerpt match is not a
+explanations and excerpts found in the source snapshot. Citation matching ignores
+whitespace only, allowing OCR-joined words to match spaced output. The saved quote
+is restored to the exact contiguous original source span, bounded to 1,000
+characters. Changes to letters, numbers or punctuation are rejected. An excerpt match is not a
 factual accuracy check. Staff must check correctness, ambiguity, OCR mistakes,
 topic coverage, near-duplicates and difficulty before activation. The agent must
 never submit the human approval/activation form.
