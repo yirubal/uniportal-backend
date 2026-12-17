@@ -112,10 +112,14 @@ The tests cover authentication (unset, short, wrong, correct, bearer), rate
 limiting, the protocol methods, every tool's happy path and a not-found case, and
 a check that no tool issues INSERT, UPDATE or DELETE statements.
 
-## Phase 2 plan (not built)
+## Phase 2 staff workflow
 
-Phase 2 adds write tools. It starts only after OAuth replaces the URL token,
-and it ships as a separate PR. The plan:
+The opt-in staff resource workflow now has a separate OAuth endpoint and uses
+existing Uniportal admin accounts. It remains disabled until reviewed and enabled.
+See [Phase 2 setup and permissions](MCP_PHASE2.md). Legacy token endpoints remain
+strictly read-only.
+
+The remaining broader roadmap (not implemented by this staff-resource release):
 
 - `publish_resource(inbox_id, course_codes, title, file_type, access_level)`:
   creates a `Resource` with status **pending**.

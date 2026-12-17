@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     'apps.bot',
     'apps.api',
     'apps.mcp',
+    'oauth2_provider',
 ]
 
 # ── Middleware ────────────────────────────────────────────────────────────────
@@ -293,3 +294,26 @@ REST_FRAMEWORK['NUM_PROXIES'] = env.int('THROTTLE_NUM_PROXIES', default=0)
 
 if REST_FRAMEWORK['NUM_PROXIES'] < 0:
     raise ValueError('THROTTLE_NUM_PROXIES must be zero or a positive trusted-proxy count.')
+
+# Staff MCP is opt-in until OAuth clients and permissions have been reviewed.
+MCP_STAFF_ENABLED = env.bool('MCP_STAFF_ENABLED', default=False)
+MCP_PUBLIC_ORIGIN = env('MCP_PUBLIC_ORIGIN', default='').rstrip('/')
+MCP_ALLOWED_ORIGINS = env.list('MCP_ALLOWED_ORIGINS', default=[])
+OAUTH2_PROVIDER = {
+    'OAUTH2_VALIDATOR_CLASS': 'apps.mcp.validators.StaffOAuthValidator',
+    'SCOPES': {'mcp:read': 'Read academic catalogue', 'mcp:prepare': 'Prepare pending resources', 'mcp:publish': 'Request human publication review'},
+    'DEFAULT_SCOPES': ['mcp:read'],
+    'PKCE_REQUIRED': True,
+    'COMPLIANT_BCP_RFC9700_PKCE_METHOD': True,
+    'COMPLIANT_BCP_RFC9700_IMPLICIT_GRANT': True,
+    'COMPLIANT_BCP_RFC9700_PASSWORD_GRANT': True,
+    'COMPLIANT_BCP_RFC9700_ACCESS_TOKEN_TRANSPORT': True,
+    'ACCESS_TOKEN_EXPIRE_SECONDS': 900,
+    'ROTATE_REFRESH_TOKEN': True,
+    'REFRESH_TOKEN_REUSE_PROTECTION': True,
+    'DCR_ENABLED': True,
+    'DCR_REGISTRATION_PERMISSION_CLASSES': ['oauth2_provider.dcr.AllowAllDCRPermission'],
+    'ALLOWED_REDIRECT_URI_SCHEMES': ['https', 'http'],  # HTTP is restricted to loopback by StaffOAuthValidator.
+    'OAUTH2_RESPONSE_TYPES_SUPPORTED': ['code'],
+    'OAUTH2_GRANT_TYPES_SUPPORTED': ['authorization_code', 'refresh_token'],
+}
