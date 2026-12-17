@@ -47,6 +47,22 @@ class ExamPaperIdentityTests(TestCase):
             self.assertEqual(response.status_code, 302)
         self.assertEqual(ExamPaper.objects.filter(course=self.course, year=2026).count(), 2)
 
+    def test_practice_exam_variations_validate_and_api_hides_drafts(self):
+        student = Student.objects.create(telegram_id=551235, first_name='Practice learner')
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION='Bearer ' + _generate_jwt(student))
+        papers = []
+        for active in (False, True, True):
+            paper = ExamPaper(**self.paper_fields(exam_type=ExamPaper.TYPE_PRACTICE, is_active=active))
+            paper.full_clean()
+            paper.save()
+            papers.append(paper)
+            Question.objects.create(exam_paper=paper, text='Question', option_a='Yes', option_b='No', correct_option='a')
+        response = client.get('/api/exams/', {'course': self.course.pk, 'type': 'practice_exam'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({row['id'] for row in response.data}, {p.pk for p in papers if p.is_active})
+        self.assertEqual(client.get(f'/api/exams/{papers[0].pk}/questions/').status_code, 404)
+
     def test_non_quiz_identity_still_rejects_duplicates(self):
         for exam_type in (ExamPaper.TYPE_FINAL, ExamPaper.TYPE_EXIT_REAL, ExamPaper.TYPE_EXIT_MODEL):
             with self.subTest(exam_type=exam_type):

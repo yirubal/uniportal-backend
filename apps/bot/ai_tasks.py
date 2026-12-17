@@ -59,8 +59,8 @@ def _check_extraction_target(extraction):
     if extraction.exam_paper_id and extraction.mode == 'generate' and extraction.exam_paper.is_active:
         raise ValueError('Keep the generated paper inactive until its questions have been reviewed.')
     if (extraction.exam_paper_id and extraction.mode == 'generate'
-            and extraction.exam_paper.exam_type not in ('quiz', 'exit_model')):
-        raise ValueError('Generated papers must remain practice quizzes or exit model exams.')
+            and extraction.exam_paper.exam_type not in ('quiz', 'practice_exam', 'exit_model')):
+        raise ValueError('Generated papers must remain practice quizzes, course practice exams or exit model exams.')
     if extraction.exam_paper_id and extraction.mode == 'extract' and not extraction.exam_paper.is_active:
         raise ValueError('The target paper is inactive. Review it before retrying.')
     if (extraction.target_required and not extraction.exam_paper.is_exit_exam
@@ -125,6 +125,12 @@ def _save_draft_questions(extraction, questions):
         _check_extraction_target(current)
         if current.mode != extraction.mode or current.generation_settings != extraction.generation_settings:
             raise ValueError('AI job settings changed during processing. Review before retrying.')
+        if current.mode == 'generate' and current.exam_paper.course_id:
+            from apps.content.models import Course
+            from .generation import reject_existing_questions
+            # Two workers may finish together. Serialize the final duplicate check.
+            Course.objects.select_for_update().get(pk=current.exam_paper.course_id)
+            reject_existing_questions(current, questions)
         tags = [f'Chapter {extraction.chapter.number}: {extraction.chapter.title}'] if extraction.chapter_id else []
         Question.objects.bulk_create([
             Question(text=row['question'], question_type=row['question_type'],

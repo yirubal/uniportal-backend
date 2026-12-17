@@ -47,7 +47,7 @@ class PaperQuestionExtractionForm(forms.Form):
 
 class PracticePaperGenerationForm(PaperQuestionExtractionForm):
     title = forms.CharField(max_length=500, widget=UnfoldAdminTextInputWidget)
-    exam_type = forms.ChoiceField(choices=[('quiz', 'Practice quiz'), ('exit_model', 'Exit exam — model')], widget=UnfoldAdminSelectWidget)
+    exam_type = forms.ChoiceField(choices=[('quiz', 'Practice quiz'), ('practice_exam', 'Practice exam'), ('exit_model', 'Exit exam — model')], widget=UnfoldAdminSelectWidget)
     course = forms.ModelChoiceField(queryset=None, required=False, widget=UnfoldAdminSelectWidget,
                                    help_text='Required for practice quizzes. Leave blank for exit models.')
     department = forms.ModelChoiceField(queryset=None, required=False, widget=UnfoldAdminSelectWidget,
@@ -86,7 +86,7 @@ class PracticePaperGenerationForm(PaperQuestionExtractionForm):
 
     def clean(self):
         data = super().clean()
-        if data.get('exam_type') == 'quiz' and not data.get('course'):
+        if data.get('exam_type') in ('quiz', 'practice_exam') and not data.get('course'):
             self.add_error('course', 'Choose a course for the practice quiz.')
         if data.get('exam_type') == 'exit_model':
             if not data.get('department'):

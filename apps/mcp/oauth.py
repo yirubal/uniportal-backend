@@ -42,7 +42,12 @@ def authorization_metadata(request):
                 "client_secret_post",
             ],
             "code_challenge_methods_supported": ["S256"],
-            "scopes_supported": ["mcp:read", "mcp:prepare", "mcp:publish"],
+            "scopes_supported": [
+                "mcp:read",
+                "mcp:prepare",
+                "mcp:publish",
+                "mcp:generate",
+            ],
         }
     )
 
@@ -54,7 +59,12 @@ def resource_metadata(request):
             "resource": settings.MCP_PUBLIC_ORIGIN + "/mcp-staff",
             "authorization_servers": [settings.MCP_PUBLIC_ORIGIN],
             "bearer_methods_supported": ["header"],
-            "scopes_supported": ["mcp:read", "mcp:prepare", "mcp:publish"],
+            "scopes_supported": [
+                "mcp:read",
+                "mcp:prepare",
+                "mcp:publish",
+                "mcp:generate",
+            ],
         }
     )
 
