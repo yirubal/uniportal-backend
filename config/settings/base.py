@@ -301,7 +301,7 @@ MCP_PUBLIC_ORIGIN = env('MCP_PUBLIC_ORIGIN', default='').rstrip('/')
 MCP_ALLOWED_ORIGINS = env.list('MCP_ALLOWED_ORIGINS', default=[])
 OAUTH2_PROVIDER = {
     'OAUTH2_VALIDATOR_CLASS': 'apps.mcp.validators.StaffOAuthValidator',
-    'SCOPES': {'mcp:read': 'Read academic catalogue', 'mcp:prepare': 'Prepare pending resources', 'mcp:publish': 'Request human publication review'},
+    'SCOPES': {'mcp:read': 'Read academic catalogue', 'mcp:prepare': 'Prepare pending resources', 'mcp:publish': 'Request human publication review', 'mcp:generate': 'Queue AI practice drafts (uses provider quota)'},
     'DEFAULT_SCOPES': ['mcp:read'],
     'PKCE_REQUIRED': True,
     'COMPLIANT_BCP_RFC9700_PKCE_METHOD': True,
