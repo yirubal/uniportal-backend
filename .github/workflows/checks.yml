@@ -73,6 +73,9 @@ jobs:
         if: matrix.database == 'postgres'
         run: |
           sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get update
           sudo apt-get install -y postgresql-client-15 tesseract-ocr poppler-utils
           # Match the backup/restore tools to the PostgreSQL 15 test server.
           echo "/usr/lib/postgresql/15/bin" >> "$GITHUB_PATH"
