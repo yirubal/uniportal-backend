@@ -130,3 +130,10 @@ The remaining broader roadmap (not implemented by this staff-resource release):
 - `create_exam_paper` (`is_active=False` by default) and `activate_exam_paper`.
 
 No delete tools. Every write is logged with actor `mcp`.
+
+### Practice-paper drafts
+
+Staff OAuth also supports `queue_practice_paper` (new `mcp:generate` consent) and
+`get_generation_job`. These use the existing worker and keep papers/questions
+inactive for human review. See [the pilot specification](MCP_PRACTICE_PILOT.md)
+for permissions, bounded source sections, retry behaviour and the 100-question pilot.

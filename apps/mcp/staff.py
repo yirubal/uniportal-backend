@@ -17,6 +17,7 @@ from .models import Mutation, PublicationApproval
 from .mutations import PERMISSIONS, SCOPES, allowed, digest, mutate, snapshot
 from .tools import ToolError, tool_definitions
 from .views import RpcError, _dispatch, _error, _json, _result
+from . import generation
 
 
 class StaffAuthorizationView(AuthorizationView):
@@ -119,7 +120,7 @@ def definitions(user, scopes):
                     },
                 }
             )
-    return result
+    return result + generation.definitions(user, scopes)
 
 
 @csrf_exempt
@@ -173,9 +174,15 @@ def staff_mcp(request):
             )
         if not isinstance(args, dict):
             return _json(_error(ident, -32602, "arguments must be an object"))
-        if name in PERMISSIONS or name == "review_resource":
+        if name in PERMISSIONS or name in (
+            "review_resource",
+            "queue_practice_paper",
+            "get_generation_job",
+        ):
             try:
-                if name == "review_resource":
+                if name in ("queue_practice_paper", "get_generation_job"):
+                    result = generation.call(user, scopes, name, args)
+                elif name == "review_resource":
                     from apps.content.models import Resource
                     from .mutations import positive_id
 
@@ -220,7 +227,7 @@ def staff_mcp(request):
         result = _dispatch(method, params)
         if method == "initialize":
             result["instructions"] = (
-                "Staff catalogue access. Prepare pending resources, review revisions, and request human publication approval. Never approve review pages on behalf of the user."
+                "Staff catalogue access. Prepare resources and draft practice papers, inspect generation progress, and request human publication review. Never approve review pages or activate papers on behalf of the user."
             )
         return _json(_result(ident, result))
     except RpcError as exc:

@@ -211,7 +211,7 @@ class PracticePaperGenerationTests(TestCase):
             process_claimed_work('ai', *claim_work('ai'))
             provider.assert_called_once()
         self.queue()
-        self.process().assert_called_once()
+        self.process(return_value=rows(start=1)).assert_called_once()
         self.assertEqual(Question.objects.count(), 3)
 
     def test_quota_waits_and_preserves_request_budget(self):

@@ -11,11 +11,13 @@ class ExamPaper(models.Model):
     TYPE_EXIT_REAL  = 'exit_real'
     TYPE_EXIT_MODEL = 'exit_model'
     TYPE_QUIZ       = 'quiz'
+    TYPE_PRACTICE   = 'practice_exam'
     TYPE_CHOICES = [
         (TYPE_FINAL,      'Final Exam'),
         (TYPE_EXIT_REAL,  'Exit Exam — Official'),
         (TYPE_EXIT_MODEL, 'Exit Exam — Model'),
         (TYPE_QUIZ,       'Team Quiz'),
+        (TYPE_PRACTICE,   'Practice Exam'),
     ]
 
     ACCESS_FREE    = 'free'
@@ -77,7 +79,7 @@ class ExamPaper(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=['course', 'department', 'exam_type', 'year'],
-                condition=~models.Q(exam_type='quiz'),
+                condition=~models.Q(exam_type__in=['quiz', 'practice_exam']),
                 name='non_quiz_paper_identity_unique',
                 violation_error_message=(
                     'Exam Paper with this Course, Department, Exam type and Year already exists.'

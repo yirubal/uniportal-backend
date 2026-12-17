@@ -1,10 +1,12 @@
 import json
+import re
 from hashlib import sha256
 from uuid import UUID
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 
 from apps.quiz.models import ExamPaper, Question
 from .ai_tasks import _check_extraction_target, _next_ai_attempt, _reserve_provider_call, _save_draft_questions, _source_snapshot
@@ -16,13 +18,58 @@ BATCH_SIZE = 10
 MAX_GENERATED_QUESTIONS = 30
 
 
+def selected_source(resource, ranges):
+    """Bounded, explicit excerpts; never silently truncate a long module."""
+    text = resource.extracted_text
+    if not isinstance(ranges, list) or not 1 <= len(ranges) <= 8:
+        raise ValueError('Choose 1–8 source ranges.')
+    parts, previous_end = [], 0
+    for span in ranges:
+        if not isinstance(span, dict) or set(span) != {'start', 'end'}:
+            raise ValueError('Each source range needs start and end character offsets.')
+        start, end = span['start'], span['end']
+        if type(start) is not int or type(end) is not int or not previous_end <= start < end <= len(text):
+            raise ValueError('Source ranges must be ordered, non-overlapping, and within the stored text.')
+        parts.append(text[start:end])
+        previous_end = end
+    source = '\n\n'.join(parts).strip()
+    if not 50 <= len(source) <= settings.AI_MAX_INPUT_CHARS:
+        raise ValueError(f'Selected source must contain 50–{settings.AI_MAX_INPUT_CHARS} characters.')
+    return source, resource.title
+
+
+def question_key(text):
+    return ' '.join(re.findall(r'\w+', text.casefold()))
+
+
+def existing_question_texts(job):
+    course_id = job.exam_paper.course_id
+    if not course_id:
+        return []
+    return list(Question.objects.filter(
+        Q(exam_paper__course_id=course_id) | Q(chapter__course_id=course_id)
+    ).exclude(source_extraction=job).values_list('text', flat=True))
+
+
+def reject_existing_questions(job, rows):
+    existing = {question_key(text) for text in existing_question_texts(job)}
+    if any(question_key(row['question']) in existing for row in rows):
+        raise ValueError('Generated question repeats an existing course question. Review before retrying.')
+
+
 def queue_paper_generation(*, inbox=None, resource=None, chapter=None, requested_by,
-                           submission_token, paper_values, generation_settings):
+                           submission_token, paper_values, generation_settings, source_ranges=None):
     try:
         submission_token = UUID(str(submission_token))
     except (ValueError, TypeError, AttributeError):
         raise ValueError('A valid generation submission token is required.') from None
-    text, label = _source_snapshot(inbox, resource)
+    if source_ranges is not None:
+        if resource is None or inbox is not None:
+            raise ValueError('Source ranges require one resource and no inbox.')
+        text, label = selected_source(resource, source_ranges)
+        generation_settings = {**generation_settings, 'source_ranges': source_ranges}
+    else:
+        text, label = _source_snapshot(inbox, resource)
     count = generation_settings.get('count')
     if type(count) is not int or not 1 <= count <= MAX_GENERATED_QUESTIONS:
         raise ValueError(f'Choose between 1 and {MAX_GENERATED_QUESTIONS} questions.')
@@ -40,8 +87,8 @@ def queue_paper_generation(*, inbox=None, resource=None, chapter=None, requested
             if existing.requested_by_id != requested_by.pk or existing.mode != 'generate':
                 raise ValueError('This submission belongs to another AI job.')
             return existing, False
-        if paper_values.get('exam_type') not in (ExamPaper.TYPE_QUIZ, ExamPaper.TYPE_EXIT_MODEL):
-            raise ValueError('Generated papers must be practice quizzes or exit model exams.')
+        if paper_values.get('exam_type') not in (ExamPaper.TYPE_QUIZ, ExamPaper.TYPE_PRACTICE, ExamPaper.TYPE_EXIT_MODEL):
+            raise ValueError('Generated papers must be practice quizzes, course practice exams or exit model exams.')
         paper = ExamPaper(**{**paper_values, 'is_active': False})
         paper.full_clean()
         if paper.is_exit_exam:
@@ -69,7 +116,7 @@ def _validate_generated_questions(rows, source, count, options):
     for original, row in zip(rows, cleaned):
         if row['question_type'] != options['question_type']:
             raise ValueError('AI returned a different question type than requested.')
-        key = ' '.join(row['question'].casefold().split())
+        key = question_key(row['question'])
         if key in seen:
             raise ValueError('AI returned repeated questions. Review before retrying.')
         seen.add(key)
@@ -120,6 +167,9 @@ Requested settings and source material (JSON):
 
 def process_paper_generation(job):
     _check_extraction_target(job)
+    previous = existing_question_texts(job)
+    if len(previous) > settings.AI_MAX_QUESTIONS:
+        raise ValueError('Course question bank is too large for automatic duplicate avoidance; review manually.')
     count = job.generation_settings['count']
     chunks = dict(job.chunks)
     questions = []
@@ -128,9 +178,10 @@ def process_paper_generation(job):
         key = str(offset)
         if key not in chunks:
             _reserve_provider_call(job, GENERATION_VERSION)
-            chunks[key] = _generate_batch(job, batch_count, [row['question'] for row in questions])
+            chunks[key] = _generate_batch(job, batch_count, previous + [row['question'] for row in questions])
             if not QuestionExtraction.objects.filter(pk=job.pk, claim_token=job.claim_token).update(chunks=chunks):
                 raise RuntimeError('Generation claim was lost.')
         questions.extend(_validate_generated_questions(chunks[key], job.source_text, batch_count, job.generation_settings))
     questions = _validate_generated_questions(questions, job.source_text, count, job.generation_settings)
+    reject_existing_questions(job, questions)
     _save_draft_questions(job, questions)
