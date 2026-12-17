@@ -111,7 +111,11 @@ def _validate_generated_questions(rows, source, count, options):
     cleaned = validate_questions(rows)
     if len(cleaned) != count:
         raise ValueError(f'AI returned {len(cleaned)} questions; expected {count}. Review the source and requested count.')
-    normalized_source = ' '.join(source.split())
+    # OCR often joins words or inserts spaces within them. Compare the exact
+    # non-whitespace characters, then store the original contiguous source span.
+    # Do not normalize case, punctuation, digits or spelling: those can change facts.
+    source_positions = [i for i, char in enumerate(source) if not char.isspace()]
+    compact_source = ''.join(source[i] for i in source_positions)
     seen = set()
     for original, row in zip(rows, cleaned):
         if row['question_type'] != options['question_type']:
@@ -121,8 +125,15 @@ def _validate_generated_questions(rows, source, count, options):
             raise ValueError('AI returned repeated questions. Review before retrying.')
         seen.add(key)
         quote = original.get('source_quote', '')
-        if not isinstance(quote, str) or not 20 <= len(quote.strip()) <= 1000 or ' '.join(quote.split()) not in normalized_source:
+        if not isinstance(quote, str) or not 20 <= len(quote.strip()) <= 1000:
             raise ValueError('AI returned a missing or unverified source excerpt. No questions were saved.')
+        compact_quote = ''.join(quote.split())
+        start = compact_source.find(compact_quote) if len(compact_quote) >= 20 else -1
+        if start == -1:
+            raise ValueError('AI returned a missing or unverified source excerpt. No questions were saved.')
+        quote = source[source_positions[start]:source_positions[start + len(compact_quote) - 1] + 1]
+        if len(quote) > 1000:
+            raise ValueError('AI returned a source excerpt exceeding the length limit. No questions were saved.')
         if not row['explanation']:
             raise ValueError('Generated questions need an explanation or model answer for review.')
         kind = row['question_type']
@@ -152,6 +163,9 @@ Return only a JSON array of question objects with question_type, question,
 option_a through option_f (unused choices empty), correct_option, explanation,
 and source_quote. source_quote must be a verbatim supporting excerpt of 20–1000
 characters from the material. These are AI answer suggestions for human review.
+Copy source_quote directly from the material, preserving its spelling, joined
+words and punctuation. Do not repair OCR errors or paraphrase inside source_quote.
+Use clear English in questions and explanations, but preserve the cited source.
 MCQ needs A–D, optional E/F, and a lowercase answer letter. True/false uses A=True,
 B=False only. Fill-blank uses answer text and no options. Essay uses no options or
 correct_option, and a model answer in explanation. Matching uses at least two
