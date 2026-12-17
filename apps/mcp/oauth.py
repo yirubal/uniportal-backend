@@ -47,6 +47,7 @@ def authorization_metadata(request):
                 "mcp:prepare",
                 "mcp:publish",
                 "mcp:generate",
+                "mcp:activate",
             ],
         }
     )
@@ -64,6 +65,7 @@ def resource_metadata(request):
                 "mcp:prepare",
                 "mcp:publish",
                 "mcp:generate",
+                "mcp:activate",
             ],
         }
     )
