@@ -261,3 +261,35 @@ class PracticePaperGenerationTests(TestCase):
         self.assertEqual(job.provider_calls, 1)
         self.assertGreater(job.next_attempt_at, timezone.now())
         self.assertIsNone(claim_work('ai'))
+
+    def test_passage_reference_saves_exact_evidence_without_model_quotation(self):
+        job = self.queue()
+        output = rows()
+        output[0].pop('source_quote')
+        output[0]['source_id'] = 'p1'
+        self.process(return_value=output)
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'processed')
+        self.assertEqual(job.draft_questions.get().source_quote, SOURCE.strip())
+        self.assertFalse(job.draft_questions.get().is_active)
+
+    def test_unknown_or_invalid_reference_cannot_fall_back_to_valid_quote(self):
+        from .generation import resolve_source_passages
+        for value in ('p999', '', None, ['p1'], 1):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                resolve_source_passages([{**rows()[0], 'source_id': value}], {'p1': SOURCE})
+
+    def test_source_passages_are_bounded_verbatim_and_cover_source(self):
+        from .generation import source_passages
+        source = ('Management coordinates people.\n' * 100) + 'Final evidence remains available.'
+        passages = source_passages(source)
+        self.assertGreater(len(passages), 1)
+        for passage in passages.values():
+            self.assertIn(passage, source)
+            self.assertLessEqual(len(passage), 800)
+        self.assertTrue(list(passages.values())[-1].endswith('Final evidence remains available.'))
+
+    def test_selected_passage_overrides_fabricated_quote(self):
+        from .generation import resolve_source_passages
+        output = resolve_source_passages([{**rows()[0], 'source_id': 'p1', 'source_quote': 'Invented'}], {'p1': SOURCE})
+        self.assertEqual(output[0]['source_quote'], SOURCE)
