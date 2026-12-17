@@ -18,6 +18,7 @@ from .mutations import PERMISSIONS, SCOPES, allowed, digest, mutate, snapshot
 from .tools import ToolError, tool_definitions
 from .views import RpcError, _dispatch, _error, _json, _result
 from . import generation
+from . import activation
 
 
 class StaffAuthorizationView(AuthorizationView):
@@ -72,7 +73,7 @@ WRITE_SCHEMAS = {
 }
 
 
-def definitions(user, scopes):
+def definitions(user, scopes, session=None):
     result = (
         tool_definitions()
         if user.has_perms(
@@ -120,7 +121,11 @@ def definitions(user, scopes):
                     },
                 }
             )
-    return result + generation.definitions(user, scopes)
+    return (
+        result
+        + generation.definitions(user, scopes)
+        + activation.definitions(user, scopes, session)
+    )
 
 
 @csrf_exempt
@@ -153,6 +158,24 @@ def staff_mcp(request):
         message = json.loads(request.body)
     except (ValueError, UnicodeError):
         return _json(_error(None, -32700, "Parse error"), 400)
+    try:
+        session = activation.find_session(request, user, token)
+    except ToolError:
+        return HttpResponse(status=404)
+    if (
+        isinstance(message, dict)
+        and message.get("jsonrpc") == "2.0"
+        and "id" in message
+        and "method" not in message
+        and ("result" in message or "error" in message)
+    ):
+        try:
+            activation.answer(user, scopes, session, message)
+            return HttpResponse(status=202)
+        except ToolError:
+            return HttpResponse(status=400)
+        except Exception:
+            return HttpResponse(status=500)
     if (
         not isinstance(message, dict)
         or message.get("jsonrpc") != "2.0"
@@ -160,20 +183,50 @@ def staff_mcp(request):
     ):
         return _json(_error(None, -32600, "Invalid request"), 400)
     if "id" not in message:
+        if session and message.get("method") == "notifications/cancelled":
+            params = message.get("params", {})
+            if isinstance(params, dict) and "requestId" in params:
+                activation.cancel(session, params["requestId"])
         return HttpResponse(status=202)
     ident, method, params = message["id"], message["method"], message.get("params", {})
     if not isinstance(params, dict):
         return _json(_error(ident, -32602, "params must be an object"))
     if method == "tools/list":
-        return _json(_result(ident, {"tools": definitions(user, scopes)}))
+        return _json(_result(ident, {"tools": definitions(user, scopes, session)}))
     if method == "tools/call":
         name, args = params.get("name"), params.get("arguments", {})
-        if name not in {t["name"] for t in definitions(user, scopes)}:
+        if not isinstance(name, str) or name not in {
+            t["name"] for t in definitions(user, scopes, session)
+        }:
             return _json(
                 _error(ident, -32602, "Tool unavailable or permission missing")
             )
         if not isinstance(args, dict):
             return _json(_error(ident, -32602, "arguments must be an object"))
+        if name == "request_practice_activation":
+            if "text/event-stream" not in request.headers.get("Accept", ""):
+                return _json(
+                    _error(
+                        ident,
+                        -32602,
+                        "Activation requires an MCP client supporting SSE and form elicitation",
+                    )
+                )
+            try:
+                item = activation.prepare(user, scopes, session, args, ident)
+                return activation.stream(item, ident)
+            except ToolError as exc:
+                return _json(
+                    _result(
+                        ident,
+                        {
+                            "content": [{"type": "text", "text": str(exc)}],
+                            "isError": True,
+                        },
+                    )
+                )
+            except Exception:
+                return _json(_error(ident, -32603, "Internal error"))
         if name in PERMISSIONS or name in (
             "review_resource",
             "queue_practice_paper",
@@ -227,8 +280,15 @@ def staff_mcp(request):
         result = _dispatch(method, params)
         if method == "initialize":
             result["instructions"] = (
-                "Staff catalogue access. Prepare resources and draft practice papers, inspect generation progress, and request human publication review. Never approve review pages or activate papers on behalf of the user."
+                "Staff catalogue access. Prepare resources and draft practice papers, inspect generation progress, and request human publication review. When available, request_practice_activation collects the user's confirmation through the MCP client. Never fabricate confirmation responses, approve review pages, or activate papers through another route on the user's behalf."
             )
+            session = activation.new_session(
+                user, token, params | {"protocolVersion": result["protocolVersion"]}
+            )
+            response = _json(_result(ident, result))
+            if session:
+                response["Mcp-Session-Id"] = str(session.pk)
+            return response
         return _json(_result(ident, result))
     except RpcError as exc:
         return _json(_error(ident, exc.code, exc.message))

@@ -857,13 +857,14 @@ class ExamTermActivationTests(TestCase):
 
 @override_settings(TELEGRAM_BOT_TOKEN='test-token')
 class ExamNotificationCommandTests(TestCase):
+    @patch('django.utils.timezone.localdate', new=lambda: date(2026, 12, 18))
     @patch('telegram.Bot.send_message', new_callable=AsyncMock)
     def test_send_exam_notifications_targets_only_active_students_once(self, mock_send_message):
         term = ExamTerm.objects.create(
             year=2018,
             term=1,
             is_active=True,
-            exam_start_date=timezone.now().date() + timedelta(days=7),
+            exam_start_date=timezone.localdate() + timedelta(days=7),
         )
         Student.objects.create(telegram_id=1, first_name='Active One', is_active=True)
         Student.objects.create(telegram_id=2, first_name='Active Two', is_active=True)
