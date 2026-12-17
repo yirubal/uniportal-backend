@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'apps.exams.apps.ExamsConfig',
     'apps.bot',
     'apps.api',
+    'apps.mcp',
 ]
 
 # ── Middleware ────────────────────────────────────────────────────────────────
@@ -268,6 +269,10 @@ if AI_MAX_CALLS_PER_JOB < 1 or AI_QUOTA_RETRY_SECONDS < 60:
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.1-flash-lite')
 
 RESOURCE_LINK_TTL_SECONDS = 900
+
+# Read-only MCP connector (apps/mcp). Empty MCP_TOKEN keeps the endpoint off (404).
+MCP_TOKEN = env('MCP_TOKEN', default='')
+MCP_RATE_LIMIT_PER_MINUTE = env.int('MCP_RATE_LIMIT_PER_MINUTE', default=120)
 MAX_DOCUMENT_UPLOAD_BYTES = env.int('MAX_DOCUMENT_UPLOAD_BYTES', default=100 * 1024 * 1024)
 MAX_EXAM_PDF_UPLOAD_BYTES = env.int('MAX_EXAM_PDF_UPLOAD_BYTES', default=20 * 1024 * 1024)
 

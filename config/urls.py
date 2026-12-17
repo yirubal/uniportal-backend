@@ -6,6 +6,7 @@ from django.db import connections
 from django.db.utils import DatabaseError
 from django.http import JsonResponse
 from django.views.generic import TemplateView
+from apps.mcp.views import mcp_view
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularSwaggerView,
@@ -41,6 +42,9 @@ urlpatterns = [
 
     # API
     path('api/', include('apps.api.urls')),
+
+    # Read-only MCP connector (token in path or Authorization header)
+    path('mcp/<str:token>/', mcp_view, name='mcp'),
 
 ]
 
