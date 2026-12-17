@@ -1,0 +1,11 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h1>Review resource {{ approval.target_status }}</h1>
+<p>Requested by {{ request.user.get_username }}. This approval expires at {{ approval.expires_at }}.</p>
+<dl><dt>Title</dt><dd>{{ resource.title }}</dd><dt>Courses</dt><dd>{{ courses|join:", " }}</dd>
+<dt>Type</dt><dd>{{ resource.get_file_type_display }}</dd><dt>Access</dt><dd>{{ resource.get_access_level_display }}</dd>
+<dt>Current status</dt><dd>{{ resource.get_status_display }}</dd></dl>
+<p><a href="{% url 'admin:content_resource_change' resource.pk %}">Inspect resource in admin</a></p>
+<form method="post">{% csrf_token %}<button type="submit" name="decision" value="approve">Approve {{ approval.target_status }}</button></form>
+<p>Close this page to leave the resource unchanged.</p>
+{% endblock %}
