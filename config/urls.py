@@ -45,6 +45,8 @@ urlpatterns = [
 
     # Read-only MCP connector (token in path or Authorization header)
     path('mcp/<str:token>/', mcp_view, name='mcp'),
+    # Avoid APPEND_SLASH redirects changing MCP POST requests into GET requests.
+    path('mcp/<str:token>', mcp_view, name='mcp-no-slash'),
 
 ]
 

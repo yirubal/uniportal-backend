@@ -34,8 +34,12 @@ Set it only in the host's secret store (Railway variables). Never commit it.
 POST https://<host>/mcp/<MCP_TOKEN>/
 ```
 
-The token can also be sent as `Authorization: Bearer <MCP_TOKEN>`. Either one
-works.
+Both `/mcp/<MCP_TOKEN>/` and `/mcp/<MCP_TOKEN>` accept POST directly, without
+redirecting. This preserves the JSON-RPC request when a connector removes the
+trailing slash.
+
+The token can also be sent as `Authorization: Bearer <MCP_TOKEN>` with the URL
+`https://<host>/mcp/bearer/` (or without the final slash).
 
 - `POST` only. `GET` and `DELETE` return 405 for an authorised caller.
 - The body is one JSON-RPC 2.0 message. Batches are rejected.
