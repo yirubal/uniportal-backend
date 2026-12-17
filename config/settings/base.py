@@ -297,11 +297,12 @@ if REST_FRAMEWORK['NUM_PROXIES'] < 0:
 
 # Staff MCP is opt-in until OAuth clients and permissions have been reviewed.
 MCP_STAFF_ENABLED = env.bool('MCP_STAFF_ENABLED', default=False)
+MCP_ACTIVATION_ENABLED = env.bool('MCP_ACTIVATION_ENABLED', default=False)
 MCP_PUBLIC_ORIGIN = env('MCP_PUBLIC_ORIGIN', default='').rstrip('/')
 MCP_ALLOWED_ORIGINS = env.list('MCP_ALLOWED_ORIGINS', default=[])
 OAUTH2_PROVIDER = {
     'OAUTH2_VALIDATOR_CLASS': 'apps.mcp.validators.StaffOAuthValidator',
-    'SCOPES': {'mcp:read': 'Read academic catalogue', 'mcp:prepare': 'Prepare pending resources', 'mcp:publish': 'Request human publication review', 'mcp:generate': 'Queue AI practice drafts (uses provider quota)'},
+    'SCOPES': {'mcp:read': 'Read academic catalogue', 'mcp:prepare': 'Prepare pending resources', 'mcp:publish': 'Request human publication review', 'mcp:generate': 'Queue AI practice drafts (uses provider quota)', 'mcp:activate': 'Request activation of practice papers with my confirmation'},
     'DEFAULT_SCOPES': ['mcp:read'],
     'PKCE_REQUIRED': True,
     'COMPLIANT_BCP_RFC9700_PKCE_METHOD': True,
