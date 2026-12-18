@@ -34,10 +34,11 @@ Result shapes follow the frontend `docs/SEARCH_BACKEND.md` handoff:
 **Required frontend correction:** `SearchPractice.course` must be nullable. Real
 department-level exit papers have no course. `SearchScreen.startPaper` must only
 set course context when one exists; the result subtitle must also handle null.
-The backend never fabricates a course or substitutes a mapping ID. On this main
-branch the supported paper types are `quiz`, `final`, `exit_real`, `exit_model`.
-If later integrating the separate MCP branch's `practice_exam` type, update the
-frontend union and navigation together; do not silently relabel these papers.
+The backend never fabricates a course or substitutes a mapping ID. The supported
+paper types are `quiz`, `final`, `exit_real`, `exit_model`, and `practice_exam`.
+The production branch includes generated practice exams, so the frontend union,
+labels and navigation must also support `practice_exam`. These retain their real
+type rather than being silently relabeled as final or exit exams.
 
 Errors use existing DRF JSON responses: 400 invalid parameters/missing department,
 401 missing or invalid student authentication, 404 unavailable course, 429 rate

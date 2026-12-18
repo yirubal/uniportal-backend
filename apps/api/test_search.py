@@ -132,6 +132,15 @@ class UnifiedSearchTests(APITestCase):
         self.assertEqual(data[0]['id'], paper.pk)
         self.assertIsNone(data[0]['course'])
 
+    def test_generated_practice_exams_keep_their_real_type(self):
+        paper = ExamPaper.objects.create(title='Generated practice exam', course=self.course,
+            exam_type='practice_exam', year=2026, access_level='free', duration_minutes=30)
+        Question.objects.create(exam_paper=paper, text='Explain tree traversal')
+        rows = self.search('Generated')['practice']
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['id'], paper.pk)
+        self.assertEqual(rows[0]['exam_type'], 'practice_exam')
+
     def test_overview_pagination_counts_and_tie_order(self):
         for index in range(24):
             self.add_course('Algorithms extra', f'EX{index}')
