@@ -1,8 +1,9 @@
 # Phase 6 — Code layout and production operation
 
-Repository implementation: 2026-10-13. Railway rollout, actual proxy trust,
-production backups, alert delivery, traffic sizing and cost comparison remain
-unverified. Student access rules and payment approval rules are preserved.
+Repository implementation: 2026-10-13. Production web, worker, real database/media
+backup/restore and the first daily-maintenance execution are verified. Remaining
+integrations, actual proxy trust, alert delivery, traffic sizing and cost comparison
+remain unverified. Student access rules and payment approval rules are preserved.
 
 ## Code responsibilities
 
@@ -47,6 +48,21 @@ With DEBUG=False, configure:
 Secure session/CSRF cookies are mandatory with DEBUG=False, including Docker.
 WhiteNoise uses built, compressed manifest assets; runtime finder/autorefresh is
 disabled. Private storage still signs links and never uses a public custom domain.
+
+For the current Railway web service, set:
+
+```text
+CSRF_TRUSTED_ORIGINS=https://web-production-312b.up.railway.app
+```
+
+This is the backend admin origin, including `https://` and without a trailing
+slash or path. If the admin moves to a custom domain, add that exact HTTPS origin
+as a comma-separated entry. `ALLOWED_HOSTS` and CORS settings do not replace this
+setting. Behind TLS termination, Django can see an HTTP connection even though
+the browser submits an HTTPS Origin; without an explicit trusted origin or
+verified proxy HTTPS handling, token-bearing admin POSTs fail CSRF validation.
+This affects delete confirmations, edits, uploads and other admin actions.
+Keep CSRF middleware and secure cookies enabled; do not add a wildcard origin.
 
 `TRUST_PROXY_HTTPS=False` is the default. Set true only after confirming the
 Railway ingress overwrites `X-Forwarded-Proto` and the application is not publicly
@@ -104,11 +120,24 @@ uses the explicit pre-deploy configuration instead.
 Before pushing a release that Railway will auto-deploy, confirm each service’s
 config path and remove stale start/health-check/migration overrides:
 
+**2026-10-15 platform update:** the table below describes the committed legacy
+role manifests. Existing legacy services still read them, but Railway rejects
+assigning a JSON/TOML config path to a new service. The production worker uses
+equivalent explicit service settings (recorded below), with no config-file path.
+Do not attach the web manifest to it. Railway stops reading legacy files on
+2026-12-01; migrate to supported infrastructure configuration before that date,
+review the plan, and retain the current web migration ownership.
+[Railway migration guidance](https://docs.railway.com/infrastructure-as-code).
+
 | Railway service | Config-file path | Role |
 |---|---|---|
 | Web | `/railway.json` | Docker build, one migration pre-deploy command, Gunicorn, `/health/` readiness |
 | Worker | `/railway-worker.json` | Docker build, `run_worker`, one replica, no pre-deploy migrations or HTTP check |
 | Daily maintenance | `/railway-maintenance.json` | `run_maintenance`, daily 03:00 UTC / 06:00 EAT, no restart loop or HTTP check |
+
+The backup rollout adds `--backup` to the maintenance start command. It must
+finish and verify a database/media backup before maintenance changes anything.
+See [backup design, retention and recovery](PRODUCTION_BACKUPS.md).
 
 Do not let worker/cron services inherit the root web config: config-as-code takes
 precedence over service UI commands. A pre-deploy command executes per deployment;
@@ -174,7 +203,9 @@ channel, using a durable/shared status location supplied by the actual backup
 system. Configure API alerts from sanitized request logs, starting with 5xx over
 1% for five minutes with at least 100 requests, or five consecutive readiness
 failures. Review queue growth and disk alerts against observed workload. An alert
-receiver and real-backup writer have NOT been configured or contacted in this work.
+receiver has not been configured. The scheduled R2 backup writer and a real
+restore are now verified (see below), but its private completion manifest is not
+automatically connected to this command's optional local status-file interface.
 Do not add a paid monitoring service just for this phase; alert wiring remains an
 explicit rollout item.
 
@@ -204,16 +235,144 @@ Primary release evidence: [Django security release](https://www.djangoproject.co
 Local verification with the revised pins: 182 PostgreSQL tests passed; SQLite
 passed 174 with eight PostgreSQL-only skips. System/migration checks, static asset
 collection, worker crash recovery and synthetic database/media restore passed.
-Host OCR was skipped because Tesseract is absent; hosted CI requires
-it. Python 3.12 metadata compatibility is checked; hosted Python 3.12 CI remains
-unverified. Railway deployment remains unverified. The local Docker build was
-interrupted while downloading system packages. After resuming, Docker Desktop's
-WSL integration was unavailable, so the full image build and container OCR smoke
-are NOT verified. Static collection, package metadata compatibility and real
-digital-PDF extraction passed independently. Compose and Railway configuration
-validation passed before the interruption; this does not prove image execution.
+The host lacks Tesseract; container verification now covers real OCR. Hosted CI
+execution remains unverified. Production web verification is recorded below;
+Compose and Railway configuration validation passed independently.
+
+### Docker verification — 2026-10-14
+
+After enabling Docker Desktop WSL integration and resolving local Docker DNS,
+the current Dockerfile built successfully without production credentials.
+The image installed the Python 3.12 dependency pins and prepared WhiteNoise
+manifest assets: 199 files copied and 569 post-processed. Inside that exact image,
+with external networking disabled:
+
+- `pip check` reported no broken requirements.
+- The packaged test suite ran 182 tests: 174 passed, eight PostgreSQL-only skips.
+- `scripts/check_container_extraction.py` loaded native PDFium and successfully
+  extracted the synthetic marker from both an image and a scanned PDF using
+  real Tesseract and Poppler. Temporary files were cleaned afterward.
+
+Reproduce with:
+
+```bash
+docker build --tag uniportal-verification:local .
+docker run --rm --network none uniportal-verification:local python -m pip check
+docker run --rm --network none \
+  -e DJANGO_SETTINGS_MODULE=config.settings.test -e READ_DOT_ENV=False \
+  uniportal-verification:local python manage.py test --noinput
+docker run --rm --network none \
+  -e DJANGO_SETTINGS_MODULE=config.settings.test -e READ_DOT_ENV=False \
+  uniportal-verification:local python scripts/check_container_extraction.py
+```
+
+The `container` job in `.github/workflows/checks.yml` repeats these checks on
+push/PR. Its hosted execution is not yet verified. These results verify image
+packaging and synthetic extraction; live worker deployment, production media,
+proxy behavior, representative OCR resource use and actual backups remain
+separate rollout checks. No Railway services or production data were changed.
 
 ## Sizing evidence and remaining rollout checks
+
+### Production backup and daily maintenance — 2026-10-15
+
+Completed a real isolated restore of all 36 production public tables (5,817 rows)
+and all 564 private media files (758,163,668 bytes), with matching table/file hashes
+and Django relationship reads. Local private files and the temporary server were
+removed. The owner selected the existing private R2 bucket; bucket/account loss
+remains outside this arrangement. Native Railway backups were unavailable on
+Hobby and no plan upgrade was made.
+
+PR #92 passed hosted container/SQLite/PostgreSQL checks and deployed as
+`a37ab59ed33243305bac201b482121ba34cd9c60`. The new daily role uses
+`run_maintenance --backup`, one replica, 03:00 UTC, NEVER restart, no public domain,
+HTTP check or migration step. Its first controlled run completed a fresh backup
+before expiring two overdue subscriptions and deleting three expired throttle
+rows; no exam reminders, inbox cleanup or work compaction occurred. It exited
+successfully. The next run is scheduled for 2026-10-16 03:00 UTC. Read-only checks
+confirmed the effects and healthy web endpoints.
+
+[Backup design and recovery evidence](PRODUCTION_BACKUPS.md). This completes the
+backup/restore and maintenance rollout checkpoint. Alert delivery, actual proxy
+trust, successful controlled upload/notification/AI flows, authenticated admin and
+device checks, independent backup storage, ongoing restore drills and production
+cost/capacity measurements remain follow-ups. Earlier subsections below describe
+the state at their earlier checkpoints.
+
+### Admin rollout and worker activation — 2026-10-15
+
+PR #90 merged with successful container, SQLite and PostgreSQL GitHub checks.
+Railway web deployment `9cd5712f-9e7b-4b3a-9582-1b5057161f6d` successfully deployed
+merge commit `a7cbd29e3917400bce10d61790a0612e5727f4b3`. Read-only inspection found
+all 65 migration records, including `accounts.0009_broadcastmessage_submission_token`,
+`content.0017` and `exams.0007`. Health, liveness, catalogue and admin login returned
+HTTP 200 with request IDs. This does not verify authenticated admin mutations.
+
+Created one `worker` service from the same repository's `prod` branch, deployment
+`f3446e3f-4c9b-4d03-8e6a-f279824d9876`, using the matching commit. Its effective
+deployment manifest and successful running status were inspected:
+
+- Dockerfile `/Dockerfile`; start `python manage.py run_worker`.
+- One replica; no public domain, HTTP health check, cron or pre-deploy command.
+- Sleep disabled; restart on failure with at most five platform restart attempts.
+- Eighteen environment variables reference existing `web` variables. No credential
+  values were copied into source or output. The database and private R2 are shared.
+
+Only web owns migrations. This rollout added no migrations and changed no access
+rules. The worker claimed the two existing overdue inbox items (406 and 424).
+Both exceeded the existing 100-page PDF extraction limit, became failed after one
+attempt, and released their claims. They require administrator review; limits were
+not raised and failures were not retried. The 14 historical failed exam imports
+remain unchanged. No notification or AI work was queued during these checks.
+
+Live Telegram `getWebhookInfo` reported a configured webhook, zero pending updates
+and no last error. This is not a controlled upload/delivery test and does not prove
+the webhook secret matches. Three signed private-resource Range reads returned
+HTTP 206, the exact frontend CORS origin and exposed Content-Range. The resource
+CORS failure is no longer reproduced; actual frontend/device use remains to be
+checked. See [sanitized live snapshot](PRODUCTION_ROLLOUT_VERIFICATION.json).
+
+The first one-hour web metric sample peaked at about 169 MB and 0.065 vCPU; the
+worker's initial sample reached about 87 MB and 0.134 vCPU. Startup/idle windows
+and rejected large PDFs do not establish representative OCR capacity or monthly
+cost savings. Keep concurrency one and gather a comparable workload/bill window.
+
+Additional remote OCR and disk-report commands could not start because no SSH key
+is available on this machine; no key or account access was created. Existing local
+and hosted CI OCR checks passed, but a successful live extraction remains open.
+
+Next: verify full database/media backups and an isolated restore, then roll out
+daily maintenance with a review of its subscription/reminder/file-cleanup effects.
+Maintenance is not deployed yet. Alert delivery, proxy trust, authenticated admin
+and student flows, real uploads/notifications/AI and cost sizing remain open.
+Hosted CI and worker deployment are now verified; earlier sections below retain
+their historical findings as of their original checks.
+
+### Production web recovery — 2026-10-15
+
+The owner authorized retaining one record per duplicate exam identity. Production
+was audited with the same normalization rules as `exams.0007`; the remaining
+conflict was rows 3889/3893. Both were archived in private R2 and read back with
+SHA-256 verification before row 3893 was deleted transactionally, retaining 3889.
+Row 5361 had already been removed before this cleanup; row 5360 remained.
+The final StudentExam and ExamScheduleEntry audits found no duplicate identities.
+The source PDFs themselves contain the conflicting details; keeping the oldest
+record followed the disclosed cleanup policy and does not verify the academic details.
+
+Affected-row backup (not a full database backup):
+`operations/backups/exam-duplicate-cleanup/2026-10-14T22-12-29Z-87c21645ca7e4e3cb277d0f1c418493b.json`.
+
+The first retry applied `exams.0007` and `content.0017`, then failed readiness
+because `healthcheck.railway.app` was absent from ALLOWED_HOSTS. That exact host
+was appended to the existing web-service variable. Redeploying existing commit
+`a7df036c58facc71f84d791d9bb8be59f41fc585` then succeeded, deployment
+`2558aa01-e999-41ef-ad7b-5f4f2eaac1d1`. Live `/health/`, `/live/` and
+`/api/departments/` returned HTTP 200; readiness confirmed a database connection.
+
+Web/schema deployment is now verified. The project inspection showed only web
+and PostgreSQL services; durable worker and daily maintenance rollout, broader
+student-flow tests, TLS/proxy verification, scheduled full backups/restore,
+alert delivery and production sizing remain pending.
 
 [Synthetic web comparison](PHASE_6_WEB_BENCHMARK.json) runs one, two and four sync
 workers against a disposable PostgreSQL database: 50 departments, 30 resources,
@@ -242,7 +401,8 @@ separately with representative files; Hobby plan maximums are not allocations.
 Phase 1 production measurements were never supplied, so no verified cost saving
 or before/after production latency claim is made.
 
-Pending: confirm service config paths and migration ordering; verify trusted
-proxy scheme/IP handling, admin HTTPS, health checks, Telegram relaunch after token
-expiry, real backups/restore, scheduled maintenance, alert receiver and real
-R2/mobile delivery. Keep monetization deferred while completing those checks.
+Pending: migrate legacy web configuration before the platform cutoff; verify
+trusted proxy scheme/IP handling, authenticated admin HTTPS, Telegram relaunch
+after token expiry, alert delivery and real R2/mobile interactions. Repeat recovery
+drills and observe future scheduled backups/maintenance. Keep monetization deferred
+while completing those checks.

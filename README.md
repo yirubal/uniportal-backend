@@ -7,6 +7,20 @@
 
 ---
 
+## Admin handbook
+
+New administrators can start with the [visual admin guide (PDF)](docs/ADMIN_VISUAL_GUIDE.pdf).
+The [self-contained HTML version](docs/ADMIN_VISUAL_GUIDE.html) can be downloaded
+and opened offline in a browser. Both contain the same 20-page handbook, with
+annotated screenshots, navigation paths, workflows and a daily checklist.
+Screenshots use fictional training records, not production student data.
+
+See [Question imports](docs/QUESTION_IMPORTS.md) for the spreadsheet fields needed
+by each paper type, including department-wide exit exams without a course.
+
+See [Admin AI workflow](docs/ADMIN_AI_WORKFLOW.md) for source-based question
+extraction, draft review, quota handling and the remaining AI implementation steps.
+
 ## Tech Stack
 
 | Layer | Technology |

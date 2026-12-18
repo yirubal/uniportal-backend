@@ -11,11 +11,13 @@ class ExamPaper(models.Model):
     TYPE_EXIT_REAL  = 'exit_real'
     TYPE_EXIT_MODEL = 'exit_model'
     TYPE_QUIZ       = 'quiz'
+    TYPE_PRACTICE   = 'practice_exam'
     TYPE_CHOICES = [
         (TYPE_FINAL,      'Final Exam'),
         (TYPE_EXIT_REAL,  'Exit Exam — Official'),
         (TYPE_EXIT_MODEL, 'Exit Exam — Model'),
         (TYPE_QUIZ,       'Team Quiz'),
+        (TYPE_PRACTICE,   'Practice Exam'),
     ]
 
     ACCESS_FREE    = 'free'
@@ -74,7 +76,16 @@ class ExamPaper(models.Model):
         verbose_name = 'Exam Paper'
         verbose_name_plural = 'Exam Papers'
         ordering = ['-year']
-        unique_together = ['course', 'department', 'exam_type', 'year']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['course', 'department', 'exam_type', 'year'],
+                condition=~models.Q(exam_type__in=['quiz', 'practice_exam']),
+                name='non_quiz_paper_identity_unique',
+                violation_error_message=(
+                    'Exam Paper with this Course, Department, Exam type and Year already exists.'
+                ),
+            ),
+        ]
 
     def __str__(self):
         return f'{self.title} ({self.year})'
@@ -146,6 +157,8 @@ class Chapter(models.Model):
 
     @property
     def question_count(self):
+        if hasattr(self, 'active_question_count'):
+            return self.active_question_count
         return self.questions.filter(is_active=True).count()
 
 
@@ -181,7 +194,7 @@ class Question(models.Model):
         choices=TYPE_CHOICES,
         default=TYPE_MCQ,
         help_text=(
-            'MCQ: options A–E with correct_option. '
+            'MCQ: options A–F with correct_option. '
             'True/False: option_a=True, option_b=False. '
             'Fill blank: correct_option holds the answer text. '
             'Matching: each option is a "Term → Answer" pair. '
@@ -216,11 +229,17 @@ class Question(models.Model):
         blank=True,
         help_text='5th MCQ option only. Leave blank for other question types.',
     )
+    option_f = models.CharField(
+        max_length=500,
+        blank=True,
+        default='',
+        help_text='Optional 6th MCQ choice. Leave blank when there is no option F.',
+    )
     correct_option = models.CharField(
         max_length=100,
         blank=True,
         help_text=(
-            'MCQ/True-False: single letter a–e. '
+            'MCQ: single letter a–f. True/False: a or b. '
             'Fill blank: the correct answer text. '
             'Matching/Essay: leave blank.'
         ),
@@ -246,6 +265,11 @@ class Question(models.Model):
     )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    source_extraction = models.ForeignKey('bot.QuestionExtraction', null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='draft_questions', editable=False)
+    source_quote = models.TextField(blank=True, editable=False,
+        help_text='Source excerpt supporting an AI-generated question. Verify the answer against the source.')
 
     class Meta:
         verbose_name = 'Question'
@@ -285,7 +309,7 @@ class Question(models.Model):
 
     @property
     def has_five_options(self):
-        return bool(self.option_e) and self.question_type == self.TYPE_MCQ
+        return bool(self.option_e) and not self.option_f and self.question_type == self.TYPE_MCQ
 
     @property
     def available_options(self):
@@ -298,6 +322,8 @@ class Question(models.Model):
             options['d'] = self.option_d
             if self.option_e:
                 options['e'] = self.option_e
+            if self.option_f:
+                options['f'] = self.option_f
         return {k: v for k, v in options.items() if v}
 
     # ── Shortcuts through exam_paper ──────────────────────────────────────────

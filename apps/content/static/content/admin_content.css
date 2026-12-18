@@ -1,0 +1,56 @@
+.content-workflow {
+    border: 1px solid var(--color-primary-300, #7dd3fc);
+    border-radius: 6px;
+    padding: 1rem;
+    margin-bottom: 1.5rem;
+}
+.content-workflow-links, .content-pagination, .content-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 1rem;
+}
+.content-audit a, .content-workflow a, .content-pagination a {
+    color: var(--color-primary-600, #0279b5);
+    text-decoration: underline;
+}
+.dark .content-audit a, .dark .content-workflow a, .dark .content-pagination a {
+    color: var(--color-primary-400, #38bdf8);
+}
+.content-audit :is(a, input, select, button):focus-visible,
+.content-workflow :is(a, button):focus-visible, .content-pagination :is(a, button):focus-visible {
+    outline: 2px solid var(--color-primary-600, #0279b5);
+    outline-offset: 3px;
+}
+.content-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 1rem;
+    margin: 1.5rem 0;
+}
+.content-filters label { display: flex; flex-direction: column; gap: .4rem; font-size: .875rem; }
+.content-filters input, .content-filters select {
+    border: 1px solid #9ca3af;
+    border-radius: 6px;
+    padding: .5rem;
+    background: transparent;
+    max-width: 100%;
+}
+.content-filters label { max-width: 100%; }
+.dark .content-filters option { background: #111827; color: #f3f4f6; }
+.content-metrics { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+.content-tabs { margin-bottom: 1.5rem; }
+.content-tabs [aria-current] { font-weight: 700; text-decoration-thickness: 3px; text-underline-offset: 6px; }
+.content-table-scroll { overflow-x: auto; }
+.content-table-scroll th, .content-table-scroll td { padding: .75rem; vertical-align: top; }
+.content-table-scroll tbody tr { border-top: 1px solid #9ca3af; }
+.content-pagination { margin: 1.5rem 0; font-size: .875rem; }
+@media (min-width: 640px) { .content-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.content-checkbox-field { display: grid; grid-template-columns: 1.25rem 1fr; gap: .5rem; align-items: center; min-height: 2.75rem; }
+.content-checkbox-field input { grid-column: 1; grid-row: 1; width: 1.1rem; height: 1.1rem; }
+.content-checkbox-field label { grid-column: 2; grid-row: 1; margin: 0; }
+.content-checkbox-field .errorlist { grid-column: 1 / -1; }
+.content-pagination button, #refresh-broadcast-status { min-height: 2.75rem; padding: .5rem .75rem; border: 1px solid #9ca3af; border-radius: 6px; }

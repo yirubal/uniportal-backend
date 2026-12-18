@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 VALID_TYPES = {'mcq', 'true_false', 'fill_blank', 'matching', 'essay'}
 VALID_DIFFICULTIES = {'easy', 'medium', 'hard'}
-VALID_OPTIONS = {'a', 'b', 'c', 'd', 'e'}
+VALID_OPTIONS = {'a', 'b', 'c', 'd', 'e', 'f'}
 
 
 class ImportResult(NamedTuple):
@@ -123,6 +123,7 @@ def import_questions_from_excel(file, exam_paper) -> ImportResult:
         "option_c":       col("option_c"),
         "option_d":       col("option_d"),
         "option_e":       col("option_e"),
+        "option_f":       col("option_f"),
         "correct_option": col("correct_option"),
         "explanation":    col("explanation"),
         "difficulty":     col("difficulty"),
@@ -189,13 +190,14 @@ def import_questions_from_excel(file, exam_paper) -> ImportResult:
         option_c = get(row, "option_c")
         option_d = get(row, "option_d")
         option_e = get(row, "option_e")
+        option_f = get(row, "option_f")
         correct  = get(row, "correct_option")
 
         # Enforce true_false options
         if q_type == "true_false":
             option_a = "True"
             option_b = "False"
-            option_c = option_d = option_e = ""
+            option_c = option_d = option_e = option_f = ""
             if correct.lower() not in ("a", "b", "true", "false", ""):
                 correct = ""
             elif correct.lower() == "true":
@@ -206,8 +208,13 @@ def import_questions_from_excel(file, exam_paper) -> ImportResult:
         # Normalize correct_option for MCQ/true_false
         if q_type in ("mcq", "true_false"):
             correct = correct.lower()
-            if correct not in VALID_OPTIONS:
+            if correct not in ({'a', 'b'} if q_type == 'true_false' else VALID_OPTIONS):
                 correct = ""
+
+        if q_type == 'mcq' and correct == 'f' and not option_f:
+            errors.append(f"Row {row_num}: skipped — option_f is required when correct_option is 'f'.")
+            skipped += 1
+            continue
 
         # Essay/matching — no correct option
         if q_type in ("essay", "matching"):
@@ -250,6 +257,7 @@ def import_questions_from_excel(file, exam_paper) -> ImportResult:
                 option_c=option_c,
                 option_d=option_d,
                 option_e=option_e,
+                option_f=option_f,
                 correct_option=correct,
                 explanation=explanation,
                 difficulty=difficulty,
@@ -265,10 +273,11 @@ def import_questions_from_excel(file, exam_paper) -> ImportResult:
     return ImportResult(created=created, skipped=skipped, errors=errors)
 
 
-def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
+def import_exit_questions_from_excel(file, exam_paper, *, is_active=False) -> ImportResult:
     """
     Reads an uploaded exit-exam Excel file and creates Question records linked
-    to the given ExamPaper using a course column instead of a chapter column.
+    to the given ExamPaper. Course and chapter are not required for exit exams.
+    Optional legacy course labels become topic tags, without reassigning the paper.
     """
     try:
         import openpyxl
@@ -286,11 +295,15 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
     except Exception as e:
         return ImportResult(0, 0, [f"Could not open Excel file: {e}"])
 
-    ws = wb["Questions"] if "Questions" in wb.sheetnames else wb.active
-    rows = list(ws.iter_rows(values_only=True))
+    sheet_name = next((name for name in wb.sheetnames if name.lower() == 'questions'), None)
+    ws = wb[sheet_name] if sheet_name else wb.active
+    try:
+        rows = list(ws.iter_rows(values_only=True))
+    finally:
+        wb.close()
 
-    if len(rows) < 3:
-        return ImportResult(0, 0, ["File has no data rows. Make sure you start from row 3."])
+    if len(rows) < 2:
+        return ImportResult(0, 0, ["File has no data rows."])
 
     header_row = [str(h).strip().lower() if h else "" for h in rows[0]]
 
@@ -310,6 +323,7 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
         "option_c": col("option_c"),
         "option_d": col("option_d"),
         "option_e": col("option_e"),
+        "option_f": col("option_f"),
         "correct_option": col("correct_option"),
         "explanation": col("explanation"),
         "difficulty": col("difficulty"),
@@ -317,9 +331,9 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
         "year_source": col("year_source"),
     }
 
-    if COL["course"] is None or (COL["question"] is None and COL["question_text"] is None):
+    if COL["question"] is None and COL["question_text"] is None:
         return ImportResult(0, 0, [
-            "Could not find required columns 'course' and 'question'. "
+            "Could not find required column 'question' (or 'question_text'). "
             "Make sure you are using the official exit exam template."
         ])
 
@@ -340,10 +354,10 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
     created = 0
     skipped = 0
     errors = []
-    resolved_courses = {}
+    course_cache = {}
     year_source_max = Question._meta.get_field("year_source").max_length
 
-    for row_num, row in enumerate(rows[2:], start=3):
+    for row_num, row in enumerate(rows[1:], start=2):
         if all(v is None or str(v).strip() == "" for v in row):
             continue
 
@@ -351,18 +365,22 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
         q_text = get(row, "question") or get(row, "question_text")
         course_label = get(row, "course")
 
-        if not course_label:
-            errors.append(f"Row {row_num}: skipped — course is required.")
-            skipped += 1
+        # The official template includes a notes row; header-only workbooks do not.
+        if q_text.lower() == 'full question text':
             continue
 
-        course = resolve_course(course_label)
-        if course is None:
-            errors.append(f"Row {row_num}: skipped — active course '{course_label}' was not found.")
-            skipped += 1
-            continue
+        course = None
+        if course_label:
+            key = course_label.casefold()
+            if key not in course_cache:
+                course_cache[key] = resolve_course(course_label)
+            course = course_cache[key]
+            if course is None:
+                errors.append(f"Row {row_num}: skipped — active course '{course_label}' was not found.")
+                skipped += 1
+                continue
 
-        if exam_paper.course_id and exam_paper.course_id != course.id:
+        if course and exam_paper.course_id and exam_paper.course_id != course.id:
             errors.append(
                 f"Row {row_num}: skipped — course '{course_label}' does not match "
                 f"exam paper course '{exam_paper.course.name}'."
@@ -388,12 +406,13 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
         option_c = get(row, "option_c")
         option_d = get(row, "option_d")
         option_e = get(row, "option_e")
+        option_f = get(row, "option_f")
         correct = get(row, "correct_option")
 
         if q_type == "true_false":
             option_a = "True"
             option_b = "False"
-            option_c = option_d = option_e = ""
+            option_c = option_d = option_e = option_f = ""
             if correct.lower() == "true":
                 correct = "a"
             elif correct.lower() == "false":
@@ -401,10 +420,15 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
 
         if q_type in ("mcq", "true_false"):
             correct = correct.lower()
-            if correct not in VALID_OPTIONS:
+            if correct not in ({'a', 'b'} if q_type == 'true_false' else VALID_OPTIONS):
                 errors.append(f"Row {row_num}: skipped — invalid correct_option '{correct}'.")
                 skipped += 1
                 continue
+
+        if q_type == 'mcq' and correct == 'f' and not option_f:
+            errors.append(f"Row {row_num}: skipped — option_f is required when correct_option is 'f'.")
+            skipped += 1
+            continue
 
         if q_type in ("essay", "matching"):
             correct = ""
@@ -414,8 +438,8 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
             difficulty = "medium"
 
         raw_tags = get(row, "topic_tags")
-        topic_tags = []
-        seen_tags = set()
+        topic_tags = [course.name] if course else []
+        seen_tags = set(topic_tags)
         if raw_tags:
             for tag in raw_tags.split(","):
                 tag = tag.strip()
@@ -428,15 +452,6 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
             year_source = ""
 
         try:
-            if exam_paper.course_id is None:
-                resolved_courses[course.id] = course
-                if len(resolved_courses) > 1:
-                    errors.append(
-                        f"Row {row_num}: skipped — one exit exam paper can only import one course."
-                    )
-                    skipped += 1
-                    continue
-
             Question.objects.create(
                 exam_paper=exam_paper,
                 chapter=None,
@@ -447,20 +462,17 @@ def import_exit_questions_from_excel(file, exam_paper) -> ImportResult:
                 option_c=option_c,
                 option_d=option_d,
                 option_e=option_e,
+                option_f=option_f,
                 correct_option=correct,
                 explanation=get(row, "explanation"),
                 difficulty=difficulty,
                 topic_tags=topic_tags,
                 year_source=year_source,
-                is_active=False,
+                is_active=is_active,
             )
             created += 1
         except Exception as e:
             errors.append(f"Row {row_num}: failed to save — {e}")
             skipped += 1
-
-    if created and exam_paper.course_id is None and len(resolved_courses) == 1:
-        exam_paper.course = next(iter(resolved_courses.values()))
-        exam_paper.save(update_fields=["course", "updated_at"])
 
     return ImportResult(created=created, skipped=skipped, errors=errors)

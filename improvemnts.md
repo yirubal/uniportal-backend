@@ -337,6 +337,384 @@ measurement before final sizing or verified savings. No paid gates were added.
 restart/deploy and restore procedures work; code is simpler to navigate; latency,
 resource usage, and cost comparisons are documented.
 
+## Admin improvement track — audit and implementation order
+
+Audited 2026-10-15. This is a separate admin improvement track, not a declaration
+that the original production rollout checks are complete. Investigation covered
+admin registrations, custom views, templates, worker recovery, isolated Django
+requests and read-only production aggregates. No production records were changed
+or jobs retried. Visual findings below are from template inspection; browser,
+keyboard, narrow-screen and contrast checks remain part of implementation.
+
+### Production snapshot
+
+At 07:20 UTC on 2026-10-15:
+
+| Area | Observed state | Interpretation |
+|---|---|---|
+| Exam PDF imports | 55 processed; 14 failed | All failed uploads date from 2026-09-14 and have attempt count zero. Error text falls in the PDF parsing category; review individual causes before retrying. These predate the durable-worker rollout and do not establish that the new worker failed. |
+| File inbox | 276 processed; 2 unprocessed | Earliest pending due time was 2026-10-14 21:39 UTC, about 9 hours 41 minutes overdue. Verify worker deployment, eligibility and logs before promising recovery. Processed does not necessarily mean unassigned or published. |
+| Telegram updates, notification deliveries, AI extractions | No rows | An empty queue is not proof that ingestion or the worker is operating. |
+| Stale processing claims | Zero across the five queues | No processing claim exceeded the configured 15-minute threshold at inspection. |
+| Published resources without courses | Zero | Publishing should still validate course assignment to prevent future mistakes. |
+
+### Findings
+
+| Priority | Problem and evidence | Improvement |
+|---|---|---|
+| P0 | Custom admin views rely on staff access without checking model permissions. In an isolated database, a staff user with no model permissions received 403 on the normal resource list, 200 on audit/broadcast/upload pages, and successfully deleted a synthetic resource through the custom URL. See [custom resource views](apps/content/views_admin.py), [broadcast](apps/accounts/admin.py), [exam actions](apps/exams/admin.py), and [quiz actions](apps/quiz/admin.py). | Apply explicit view/add/change/delete permissions to each custom operation and its UI control; test restricted staff as well as superusers. |
+| P0 | Resource duplicate cleanup groups solely by normalized title and deletes Resource rows. Equal titles do not establish equal files; deleting a shared resource also removes its other course links. See `delete_duplicate_resources` in [resource views](apps/content/views_admin.py). | Replace automatic title-based deletion with candidate review. Show file identity, course associations and the exact proposed deletion/unlink action before confirmation. |
+| P1 | File inbox declares `retry_failed_extraction`, but that method is defined on ResourceAdmin instead. Django action lookup returned no action for FileInboxAdmin. See [content admin](apps/content/admin.py). | Put the retry on the correct admin; report queued and skipped counts and preserve review-before-retry behavior. |
+| P1 | Failure queues are registered under Bot but omitted from the configured sidebar while all-applications navigation is hidden. The inbox success message directs users to this missing Bot section. See [navigation](config/settings/base.py) and [job admin](apps/bot/admin.py). | Add a permission-aware Operations section and direct links from files/imports/broadcasts to their jobs and errors. |
+| P1 | The homepage has no project-specific overview template or dashboard callback. Only payment requests get a sidebar count. | Make pending reviews, overdue work and failures visible before totals. Each count should open the corresponding filtered list. |
+| P1 | Course coverage treats any resource, including pending/rejected, as coverage. An isolated course with one pending resource showed 100% coverage and zero published resources. Department reporting hardcodes distance programs and can count repeated course placements as separate courses. See [audit queries](apps/content/views_admin.py). | Define coverage as published student-visible material; count distinct active courses; make program/department scope explicit and consistent with filters. |
+| P1 | “Publish selected as Resource” actually creates pending drafts without courses; “Mark selected as processed” can bypass extraction and reports all selected rows rather than only changed rows. See [inbox actions](apps/content/admin.py). | Name draft creation accurately, link to the created drafts, and show the next required step. Remove or clearly distinguish manual processing overrides. Report actual changed/skipped counts. |
+| P1 | Exam upload polling is disabled on the global upload page because there is no term ID. On term pages it refreshes counts but not table rows/errors, has no fetch failure feedback, and checks four counts per request. The Process button only reports queue state; it does not start work. See [upload template](templates/admin/exams/upload_pdfs.html) and [exam admin](apps/exams/admin.py). | Show one consistent queued/processing/completed/failed flow on both pages; refresh visible results, report connection failures, and remove the redundant Process action. Use one aggregate query and bounded polling while work is active. |
+| P1 | Quiz bulk metadata uses unchecked IDs and raw posted values with `queryset.update()`. Missing objects can raise errors; chapter/paper consistency and choice validation are absent from this flow. Selection is stored under one session key, so a second tab can replace the first selection. See [quiz admin](apps/quiz/admin.py). | Use a validated Django form and explicit selection per operation. Show a preview/count and retain valid input on errors. |
+| P2 | Lists expose many columns and relationship dropdowns; course/paper/chapter selection gets harder as content grows. Several computed counts execute a query per displayed row (exam terms, papers, chapters), and the audit runs queries per department without pagination. | Keep task-relevant columns, add searchable relation inputs, annotate counts, paginate audit lists and measure query counts against realistic data. |
+| P2 | Custom bulk updates/deletes bypass the standard per-object admin change logging. Job records appear read-only but still inherit delete capability for users with delete permission. | Log meaningful custom changes; prevent routine deletion of operational history where it would hide failures or remove queued work. |
+| P2 | Templates mix Unfold utilities, large copied CSS blocks, inline styles and hardcoded dark backgrounds. Several wide tables use overflow-hidden. The broadcast timestamp expression spans lines and an isolated render left the expression literal. | Use existing Unfold styles consistently; fix the timestamp, table scrolling, light/dark states, focus visibility, labels and empty/error states. Verify in a browser before calling accessibility complete. |
+| P2 | Broadcast confirmation exists, but the confirmed button submits without a duplicate-submit guard and the POST has no operation token. Repeated submissions create separate broadcasts; history offers no direct delivery-error recovery link. | Prevent accidental repeated sends, make recipient count clear, and link delivery progress/failures to Operations. Keep delivery in the existing worker. |
+
+### Intended navigation and homepage
+
+Keep Django + Unfold and the current monolith. Use six clear destinations:
+Overview; Content; Exams & quizzes; Students & communication; Operations;
+Settings. Keep payments available under Students without making monetization
+the focus or changing free student access. Model-specific subpages remain normal
+Django admin pages, with descriptive labels and permission-aware links.
+
+The Overview should answer “What needs my attention?” with clickable counts for
+failed imports, failed extraction/delivery, overdue pending work, draft resources
+needing review and unassigned questions. Counts with overlapping populations must
+not be added into a misleading grand total. Provide shortcuts for reviewing
+uploads, creating a resource, uploading exam PDFs and finding a student. Add the
+active exam term and a small recent-activity list with timestamps and links.
+Do not label the worker healthy merely because queues are empty; display what
+was actually observed and when.
+
+### Step-by-step delivery
+
+1. **Safety and recovery correctness.** Fix custom permissions, title-based
+   duplicate deletion, the missing inbox retry action and misleading action
+   messages. Inspect historical PDF failures and overdue inbox work; verify the
+   worker before explicitly retrying eligible records. Add targeted regression
+   tests for denied access and state changes. Complete when restricted staff
+   cannot mutate unauthorized records and legitimate recovery is available.
+2. **Navigation and Overview.** Add the grouped sidebar, task shortcuts,
+   permission-aware attention cards and linked status summaries. Complete when
+   common tasks and failure queues are reachable from the homepage and every
+   card opens the matching filtered records. Keep queries bounded; no external
+   calls, object reads, or constant polling on the homepage.
+3. **Content workflow.** Make inbox -> draft -> course assignment -> review ->
+   publish explicit. Improve relation search, preview/details, coverage accuracy,
+   empty states and paginated audit lists. Complete when an admin can finish this
+   flow without guessing the next screen and titles never authorize deletion.
+4. **Exams, questions and communication.** Repair upload progress/results,
+   validate bulk edits, preserve selections safely and expose delivery recovery.
+   Complete when global and term-specific uploads show accurate terminal results,
+   invalid edits return helpful errors and broadcasts resist accidental repeats.
+5. **Usability and cost verification.** Check narrow screens, keyboard navigation,
+   light/dark themes, table overflow and back/filter preservation. Measure query
+   growth and page response times on representative data; fix measured hotspots
+   with concrete queries. Do not add a separate admin frontend, new service,
+   generic dashboard framework, Redis, charts library or broker for this work.
+
+### Step 1 implementation — 2026-10-15
+
+Repository safety and recovery changes are implemented and locally verified:
+
+- Custom audit, resource deletion, broadcast, exam activation/upload/status,
+  question import/template and bulk metadata routes now check the relevant model
+  permissions. Mutating admin actions require change permission. Draft creation
+  additionally requires resource-add permission; AI extraction requires
+  question-add permission. Related custom-page controls are hidden when forbidden.
+- Title-based bulk deletion no longer deletes records. Individual deletion uses
+  Django's related-object confirmation and normal deletion log. Resource review
+  shows file references and course associations, with titles labeled as possible
+  duplicates rather than proof of identical contents.
+- Inbox retry now exists on FileInboxAdmin, requeues only failed, unassigned
+  records with file references, resets claim/attempt state and reports skipped
+  records. PDF/job retries report skipped non-failed records. Routine job/PDF
+  history deletion is disabled, including for superusers.
+- Draft creation is labeled accurately; manual processing is explicitly described
+  as an override that does not extract text. Resource update messages use affected
+  row counts, including when the original selection was filtered by status.
+
+Verification: 12 new admin regression tests cover restricted staff, legitimate
+access, confirmation/logging, shared resource preservation, action permissions
+and mixed retry selections. The full SQLite suite ran 209 cases: 201 passed and
+8 PostgreSQL-only cases skipped. Django checks and migration-drift checks pass;
+no migration is required. No production records were changed or jobs retried.
+
+**Operational follow-up remains open:** read-only Railway inspection on
+2026-10-15 found only `web` and `Postgres`, with no worker service. Deploy the
+existing `railway-worker.json` configuration and verify bounded processing before
+retrying reviewed historical failures. The queue snapshot above remains a point
+in time, not a claim that those jobs have recovered. The 14 historical import
+errors still require individual source/error review before retrying.
+
+### Step 2 implementation — 2026-10-15
+
+Navigation and Overview are implemented in the existing Django/Unfold admin:
+
+- Grouped navigation covers Overview, Content, Exams & quizzes, Students &
+  communication, Operations and Settings. Standard destinations use their
+  registered admin permissions; unavailable destinations and empty groups are
+  omitted. Staff accounts/groups and previously hidden work queues are reachable.
+- Overview shortcuts cover inbox review, resource creation, exam PDF upload and
+  student search. Attention cards link to pending drafts, extracted unassigned
+  files, unassigned questions and nonzero failed/overdue/stale job counts.
+- A shared admin filter keeps all five job queues consistent with their counts.
+  Inbox operations explicitly include assigned files, avoiding the inbox's default
+  hidden-assignment filter. Overdue means pending for more than 15 minutes;
+  stale means processing with a missing claim or a claim older than the configured
+  worker timeout. No overlapping categories are combined into a grand total.
+- The active exam term and six most recent recorded admin changes are shown
+  only for models the user can view. Deleted activity entries have no edit link.
+  The page explains that bulk/background actions may not appear in this history.
+- The page shows its snapshot timestamp and explicitly states that queue counts
+  do not prove worker health. There is no polling, external call, storage read,
+  new service, chart package or new dependency. A scoped stylesheet supplies the
+  spacing, warning, keyboard-focus and screen-reader utilities missing from the
+  bundled Unfold CSS; the queue table scrolls horizontally on narrow screens.
+
+Verification: eight new tests cover linked record counts across queues, assigned
+inbox failures, scheduled/future jobs, stale claims, restricted staff, sidebar
+destinations, recent-activity privacy, active terms and query growth. The full
+SQLite suite ran 217 cases: 209 passed and 8 PostgreSQL-only cases skipped.
+Dashboard data uses 10 queries for a superuser both before and after adding 100
+jobs (the complete HTTP request also has normal admin/session/permission queries).
+Migration-drift checks pass; no migration is needed. Static collection includes
+the new stylesheet. Browser visual verification remains pending because the
+available Chromium executable lacks system libraries in this environment.
+
+The worker deployment follow-up from Step 1 remains open. This step does not
+retry or alter production work.
+
+### Step 3 implementation — 2026-10-15
+
+The content workflow is implemented and verified in the existing admin:
+
+- Inbox and resource pages explain the next action. Creating a single draft
+  opens its review form; a batch opens a list filtered to the created drafts.
+  Repeated selections preserve the original assignment and skip ineligible
+  records. Draft creation and assignment are recorded in admin history. Assigned
+  inbox records remain hidden from the default list but their detail pages are
+  accessible, with a link to the resource. Assignment is read-only in the inbox.
+- Resource forms use searchable course selection. New choices are active courses;
+  existing inactive assignments remain visible for older drafts. Placement forms
+  also use searchable course/department inputs. Staff need the related model's
+  normal view/change permissions to use Django's relation search.
+- Review links open private R2 files using the existing expiring signed delivery
+  code, without downloading their bytes through the web service. Local file
+  previews stream only after an explicit authorized request. Stored size/page
+  metadata is visible without reading the file on the review page.
+- Publishing through the resource form requires a file reference and at least
+  one active course. Status is no longer editable directly in the list. Bulk
+  publishing accepts reviewed pending drafts that meet the same requirements,
+  reports skipped records and logs changes. It locks resource rows through a
+  separate ID subquery so related-course searches using DISTINCT work on
+  PostgreSQL. These checks verify assignment and stored file references, not
+  physical object availability; the explicit file review remains necessary.
+- Draft filters distinguish missing active-course assignments from files ready
+  for review. Drafts can remain unassigned while being prepared. Free student
+  access and existing monetization behavior are unchanged.
+- Coverage now counts distinct active courses with published material. All
+  summary figures, department cards and lists share search, department and
+  program scope; department/program must match the same placement. Repeated
+  placements and shared resources are counted distinctly within each summary.
+  All-program reporting replaces the hardcoded distance-only view. Unfiltered
+  coverage includes active courses without placements, with an explanation.
+- Department cards, course coverage lists and per-course resources are paginated.
+  Coverage navigation uses normal links and keeps filters while changing pages
+  or views. Invalid tab values cannot break client-side navigation. Matching
+  resource titles remain review-only hints across page boundaries; they never
+  authorize automatic deletion. Tables scroll horizontally on narrow screens.
+
+Verification: 16 new regressions cover single/batch draft handoff, repeat safety,
+publication rules/logging (including course-search locking), inactive assignments,
+autocomplete, review filters, authorized local/R2 preview, published coverage,
+placement scoping, search, pagination and bounded department query growth.
+The complete suite passes on an isolated temporary PostgreSQL database: 233
+tests passed. SQLite: 225 passed and 8 PostgreSQL-only cases skipped. System and
+migration-drift checks pass; no migration is required. Static collection includes
+the workflow stylesheet. The department overview query count stays bounded when
+30 departments are added; each page renders at most 24 departments or 25 courses
+or resources. Visual browser verification and the existing worker rollout remain
+pending. No production records or jobs were changed.
+
+### Step 4 implementation — 2026-10-15
+
+Exam progress, question bulk editing and broadcast feedback are implemented:
+
+- Global and term upload pages now use the same status flow. Status requests
+  aggregate counts in one query and optionally return the latest 50 file rows,
+  including terminal errors and created/updated counts. The old four-count JSON
+  response is preserved when details are not requested. The redundant Process
+  button is removed; its legacy POST remains a harmless explanatory redirect.
+  Upload limits reflect configured settings, and failed imports link to their
+  full detail/retry controls. The upload page now supports light/dark themes and
+  horizontal table scrolling without the previous copied dark-only layout.
+- Upload and broadcast status refreshes stop when displayed work finishes or
+  after 24 requests at five-second intervals. Hidden pages pause refreshing;
+  requests have a ten-second deadline. Connection/session errors are visible and
+  manual refresh restarts checking. File names/errors are inserted as text, not
+  HTML. Queue snapshots still do not claim worker health.
+- Each question bulk form carries an independently signed, user-bound selection
+  that expires after an hour. Selections no longer share a session key across
+  tabs. Both paper assignment and metadata actions use the same validated form.
+  Invalid IDs, choices and overlong year labels keep their form input and apply
+  no changes. Existing and proposed paper/chapter assignments are checked for
+  course consistency across the whole selection before an atomic update.
+  Removing a chapter is explicit; missing/deleted selection members block partial
+  edits. Choices respect related-model permissions, and applied edits are logged.
+  The unused assignment template and duplicated bulk CSS were removed.
+- Broadcast forms show the current active-recipient count, preserve invalid
+  message input and require a signed, user-bound confirmation. A unique nullable
+  submission token on BroadcastMessage makes repeat/concurrent submissions of
+  that form reuse the same broadcast and deliveries. Reusing a token for different
+  content is rejected; a fresh form permits a deliberate new broadcast. Existing
+  internal callers without a token retain their behavior. The button guard also
+  prevents repeated clicks while submitting.
+- Broadcast history refreshes delivered/remaining/failed counts, shows correctly
+  rendered timestamps, and links permitted staff to the matching failed delivery
+  records. Staff who can compose but cannot view general broadcast history see
+  only their own broadcasts. Recovery remains the reviewed retry action on the
+  durable delivery queue; no whole-broadcast resend is triggered automatically.
+
+Verification: 19 new tests cover scoped upload progress and bounded rows, bulk
+validation, independent/invalid/cross-user selections, related-model permissions,
+atomic relationship checks, repeated broadcasts, history visibility and actual
+concurrent broadcast creation on PostgreSQL. Full PostgreSQL suite: 252 passed;
+SQLite: 243 passed and 9 PostgreSQL-only cases skipped. JavaScript syntax and
+isolated execution checks passed for text-only rendering, terminal refresh,
+connection errors, the 24-request limit and duplicate-submit guarding. Static
+collection includes both scripts; system checks, migration-drift and diff checks
+pass. Final focused upload/bulk-edit checks also pass.
+
+**Deployment:** apply `accounts.0009_broadcastmessage_submission_token` before
+serving this version. It adds a nullable unique UUID column; existing broadcasts
+receive NULL, with no exam-data migration or cleanup. Do not regenerate a new
+token automatically when retrying a submitted form. Browser visual verification,
+live Telegram flows and worker rollout verification remain pending. No production
+jobs or records were changed during this work; no new dependency/service or paid
+access gate was introduced.
+
+### Step 5 implementation — 2026-10-15
+
+Usability and query-cost fixes are implemented and verified on synthetic data.
+Measured results and browser checks are saved in
+[ADMIN_VERIFICATION.json](docs/ADMIN_VERIFICATION.json). Reproduce the isolated
+SQLite measurements with `venv/bin/python scripts/check_admin_performance.py`;
+the script explicitly disables .env and uses a new in-memory test database.
+
+Rendered list-page SQL queries with 25 synthetic rows, including normal admin
+and session overhead:
+
+| Page | Before | After | After with one row |
+|---|---:|---:|---:|
+| Overview | 14 | 14 | 14 |
+| Exam terms | 56 | 6 | 6 |
+| Exam papers | 57 | 7 | 7 |
+| Chapters | 32 | 6 | 6 |
+| Questions | 110 | 6 | 6 |
+| Students | 32 | 7 | 7 |
+| Payment requests | 32 | 7 | 7 |
+| Message deliveries | 32 | 6 | 6 |
+
+- Term totals use separate correlated counts, avoiding both per-row round trips
+  and a student-by-PDF join multiplication. Papers/chapters annotate active
+  question counts; nullable relationships are fetched with their lists. Selected
+  relationship filters use Unfold's existing autocomplete instead of rendering
+  every possible chapter/course/broadcast. No cache or new dependency was added.
+- Resource review, coverage/course-detail pagination and question bulk edits
+  preserve their original search/filter scope on return. Return destinations
+  remain fixed local admin routes; arbitrary next URLs are not carried through.
+- Browser checks exposed unnamed list-edit checkboxes and generated Select2
+  controls. A small admin script supplies contextual labels, including after
+  Select2 replaces its controls. Native buttons replace the header/navigation
+  group's click-only spans/headings. Expanded state is announced; mobile opening
+  moves focus into navigation, and Escape closes it and restores toggle focus.
+- The primary blue was adjusted after measuring insufficient white-button text
+  contrast (4.10:1). The rendered checked button now measures 4.77:1. Focus
+  indicators, checkbox spacing and refresh-control targets were improved. The
+  broadcast confirmation dialog has an explicit name/description and begins on
+  Cancel. Three small Unfold template overrides preserve the installed layout;
+  review them and repeat the browser checks when upgrading the pinned theme.
+
+Verification: all 259 PostgreSQL tests pass; SQLite passes 250 with 9
+PostgreSQL-only skips. Seven new tests cover query growth, accurate aggregate
+counts, searchable filters, fixed local return routes and template controls.
+Final focused checks pass after the native navigation changes. Real Chromium
+checks covered eight pages at 390px/1280px in light/dark themes (32 combinations),
+with zero page-wide overflow, unnamed tested form controls or script exceptions.
+Keyboard checks verified focus indicators, Enter activation of navigation groups,
+mobile menu focus/Escape restoration, and named broadcast dialog cancellation.
+Static assets were served from an isolated collected-static directory; migration
+drift and diff checks pass. This step requires no migration.
+
+These are local checks, not an exhaustive accessibility certification or evidence
+of production savings. Timings in the JSON are warm medians of three requests;
+they do not establish Railway capacity, load latency or lower monthly bills.
+No production records/jobs were changed. Live worker/Telegram/R2 verification,
+real-device checks and the original production backup/alert/sizing follow-ups
+remain open. The Step 4 broadcast-token migration is still required when deploying
+from a version older than that change.
+
+All five admin steps now have repository implementations and recorded checks.
+The remaining work is production rollout/integration verification and any issues
+found through actual administrator use; monetization remains deferred.
+
+### Production rollout checkpoint — 2026-10-15
+
+- [x] PR #90 merged; hosted container, SQLite and PostgreSQL checks passed.
+- [x] Current admin code deployed successfully on Railway; required migrations
+  present, health/liveness/catalogue/admin login return HTTP 200.
+- [x] One durable worker deployed from matching `prod` commit, with no public
+  endpoint or migration step. Both overdue inbox files were claimed and failed
+  once at the existing 100-page extraction limit; review is required.
+- [x] Private R2 signed reads now return the frontend CORS origin and range headers.
+  Telegram reports a configured webhook with no backlog or last error.
+- [ ] Verify a successful live upload/extraction, controlled notification and AI
+  workflow, authenticated admin changes and frontend/device resource viewing.
+- [x] Verify a full production database/media backup and isolated restore.
+- [x] Deploy daily maintenance after reviewing its subscription/reminder/file-cleanup effects.
+- [ ] Complete alerts, proxy trust and representative cost/capacity measurements.
+- [ ] Migrate legacy Railway JSON configuration before the 2026-12-01 cutoff.
+  New services already reject legacy config paths; the worker uses explicit
+  equivalent service settings, while existing web retains `/railway.json`.
+
+Details and measurement limits: [rollout evidence](docs/PHASE_6_OPERATIONS.md#admin-rollout-and-worker-activation--2026-10-15)
+and [sanitized snapshot](docs/PRODUCTION_ROLLOUT_VERIFICATION.json). No extraction
+limits were raised, failed jobs retried or monetization rules changed.
+
+### Backup and maintenance implementation — 2026-10-15
+
+Railway rejected native backup scheduling on this Hobby workspace because it
+requires Pro. The owner selected the existing private R2 bucket for now, accepting
+that it does not protect against bucket/account loss. Added a PostgreSQL snapshot
+dump, incremental verified media copies and private completion manifests, with
+30-day retention scoped to the new backup namespace. Daily maintenance must use
+`run_maintenance --backup`; a failed backup prevents all maintenance effects.
+The container now has PostgreSQL client 18, matching the production server.
+
+Validation: 272 PostgreSQL tests pass; the container passes 272 tests with 12
+PostgreSQL-only skips, dependency checks and real OCR. Thirteen backup tests cover
+actual dumps, missing files, corrupt copies, retention, credentials and ordering.
+The real production database and all media were restored successfully in isolation:
+36 tables / 5,817 rows, 564 objects / 758,163,668 bytes, all hashes matching.
+Django reads/relationships passed with external credentials disabled; temporary
+private files and the local cluster were removed. Daily maintenance is deployed
+from `prod` at 03:00 UTC / 06:00 Nairobi with backup required. Its first controlled
+run completed a fresh backup, expired two overdue subscriptions and removed three
+expired throttle rows, then exited successfully. No reminders, inbox cleanup or
+work compaction were due. Read-only post-run checks confirmed the results. PR #92
+is merged; hosted container/SQLite/PostgreSQL checks pass. See
+[deployment evidence](docs/PRODUCTION_MAINTENANCE_VERIFICATION.json).
+No migration or Python dependency was added.
+See [backup operation and recovery](docs/PRODUCTION_BACKUPS.md).
+
 ## Deferred — Monetization readiness
 
 This section is inactive until the owner explicitly decides to introduce paid
@@ -386,5 +764,5 @@ roadmap rather than implementing an outdated assumption.
 | 3 — Background processing | Repository implementation verified; rollout and OCR smoke pending | 134 PostgreSQL tests + 36 final focused checks; SQLite 128 passed / 7 skipped; recovery and restore drills pass. See docs/PHASE_3_BACKGROUND_WORK.md. |
 | 4 — File delivery | Repository implementation verified; live integration and measurements pending | 144 PostgreSQL tests; SQLite 137 passed / 7 skipped; restore/checks pass. See docs/PHASE_4_FILE_DELIVERY.md. |
 | 5 — Database and API efficiency | Repository implementation verified; rollout pending | 165 distinct PostgreSQL cases; SQLite 157 passed / 8 skipped; query plans and restore pass. See docs/PHASE_5_DATABASE_API.md. |
-| 6 — Code and production operation | Repository implementation verified; Docker image and production operation pending | 182 PostgreSQL tests; SQLite 174 passed / 8 skipped; security dependency audit, static build, restore and worker recovery pass. Full Docker build interrupted; WSL Docker integration unavailable on resume. See docs/PHASE_6_OPERATIONS.md. |
+| 6 — Code and production operation | Repository, hosted CI, web/worker, real backup/restore and first daily-maintenance execution verified; follow-ups remain | Current suite: 272 PostgreSQL tests; hosted SQLite/PostgreSQL/container checks pass. All 36 production tables / 5,817 rows and 564 media files restored with matching hashes. Daily backup-before-maintenance runs at 03:00 UTC; first controlled run succeeded. Live endpoints and R2 CORS reads pass. Large inbox PDFs need review. Controlled integrations, alerts, proxy trust, ongoing recovery drills, independent backup storage and sizing remain follow-ups. See docs/PHASE_6_OPERATIONS.md. |
 | Monetization readiness | Deferred by owner | Free adoption period |

@@ -1,12 +1,17 @@
 from hashlib import sha256
 
+from django.conf import settings
 from django.contrib import admin, messages
-from django.db.models import Count, Q
+from django.core.exceptions import PermissionDenied
+from django.db.models import Count, Q, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
+from apps.bot.admin_filters import WorkAttentionFilter
 from unfold.admin import ModelAdmin, TabularInline
+from unfold.contrib.filters.admin import AutocompleteSelectFilter
 
 from .models import (
     ExamNotificationLog,
@@ -42,9 +47,19 @@ class ExamTermAdmin(ModelAdmin):
         'pdf_count',
         'activation_controls',
     ]
+    search_fields = ['center', 'year']
     readonly_fields = ['exam_start_date']
     inlines = [ExamSessionInline]
     actions = ['activate_selected_term', 'deactivate_selected_terms']
+
+    def get_queryset(self, request):
+        # Count each relation separately to avoid multiplying student rows by PDFs.
+        student_counts = StudentExam.objects.filter(term_id=OuterRef('pk')).order_by().values('term_id').annotate(total=Count('pk')).values('total')
+        pdf_counts = ExamPDFUpload.objects.filter(term_id=OuterRef('pk')).order_by().values('term_id').annotate(total=Count('pk')).values('total')
+        return super().get_queryset(request).annotate(
+            admin_student_count=Coalesce(Subquery(student_counts), 0),
+            admin_pdf_count=Coalesce(Subquery(pdf_counts), 0),
+        )
 
     def get_urls(self):
         urls = super().get_urls()
@@ -59,6 +74,7 @@ class ExamTermAdmin(ModelAdmin):
                 self.admin_site.admin_view(self.upload_pdfs_view),
                 name='exam_upload_pdfs',
             ),
+            path('upload-status/', self.admin_site.admin_view(self.upload_status_view), name='exams_examterm_upload_status'),
             path(
                 '<int:term_id>/upload-status/',
                 self.admin_site.admin_view(self.upload_status_view),
@@ -79,6 +95,8 @@ class ExamTermAdmin(ModelAdmin):
 
     def activate_term_view(self, request, term_id):
         term = get_object_or_404(ExamTerm, pk=term_id)
+        if not self.has_change_permission(request, term):
+            raise PermissionDenied
         if request.method != 'POST':
             messages.warning(request, 'Use the Activate button to change the active exam term.')
             return self._redirect_back(request)
@@ -89,6 +107,8 @@ class ExamTermAdmin(ModelAdmin):
 
     def deactivate_term_view(self, request, term_id):
         term = get_object_or_404(ExamTerm, pk=term_id)
+        if not self.has_change_permission(request, term):
+            raise PermissionDenied
         if request.method != 'POST':
             messages.warning(request, 'Use the Deactivate button to change the active exam term.')
             return self._redirect_back(request)
@@ -107,40 +127,40 @@ class ExamTermAdmin(ModelAdmin):
             return redirect(referer)
         return redirect(fallback)
 
-    def upload_status_view(self, request, term_id):
-        from django.http import JsonResponse
-
-        uploads = ExamPDFUpload.objects.filter(term_id=term_id)
-        return JsonResponse({
-            'pending': uploads.filter(status=ExamPDFUpload.STATUS_PENDING).count(),
-            'processing': uploads.filter(status=ExamPDFUpload.STATUS_PROCESSING).count(),
-            'processed': uploads.filter(status=ExamPDFUpload.STATUS_PROCESSED).count(),
-            'failed': uploads.filter(status=ExamPDFUpload.STATUS_FAILED).count(),
+    @staticmethod
+    def upload_summary(uploads):
+        return uploads.aggregate(**{
+            status: Count('pk', filter=Q(status=status))
+            for status in ('pending', 'processing', 'processed', 'failed')
         })
 
+    def upload_status_view(self, request, term_id=None):
+        from django.http import JsonResponse
+        if not request.user.has_perm('exams.view_exampdfupload'):
+            raise PermissionDenied
+        uploads = ExamPDFUpload.objects.all()
+        if term_id is not None:
+            uploads = uploads.filter(term_id=term_id)
+        data = self.upload_summary(uploads)
+        if request.GET.get('details') == '1':
+            data['uploads'] = [{**row, 'error_message': row['error_message'][:500], 'url': reverse('admin:exams_exampdfupload_change', args=[row['id']])}
+                               for row in uploads.order_by('-uploaded_at', '-pk').values(
+                                   'id', 'original_name', 'pdf_type', 'status', 'records_created',
+                                   'records_updated', 'error_message')[:50]]
+        return JsonResponse(data)
+
     def upload_pdfs_view(self, request, term_id=None):
+        if not request.user.has_perms(['exams.add_exampdfupload', 'exams.view_exampdfupload']):
+            raise PermissionDenied
         term = None
         if term_id is not None:
-            term = ExamTerm.objects.filter(pk=term_id).first()
+            term = get_object_or_404(ExamTerm, pk=term_id)
 
         if request.method == 'POST':
             action = request.POST.get('action', 'upload')
 
             if action == 'process':
-                has_pending = ExamPDFUpload.objects.filter(
-                    status=ExamPDFUpload.STATUS_PENDING,
-                ).exists()
-                has_processing = ExamPDFUpload.objects.filter(
-                    status=ExamPDFUpload.STATUS_PROCESSING,
-                ).exists()
-
-                if has_pending:
-                    messages.success(request, 'Pending PDFs are queued for the worker.')
-                elif has_processing:
-                    messages.warning(request, 'PDF processing is already running.')
-                else:
-                    messages.warning(request, 'No pending PDF files to process.')
-
+                messages.info(request, 'Uploads are already queued automatically. The worker must be running to process them.')
                 return redirect(request.path)
 
             schedule_files = request.FILES.getlist('schedule_pdf')
@@ -204,12 +224,7 @@ class ExamTermAdmin(ModelAdmin):
             return redirect(request.path)
 
         upload_qs = ExamPDFUpload.objects.filter(term=term) if term else ExamPDFUpload.objects.all()
-        status_counts = upload_qs.aggregate(
-            pending=Count('id', filter=Q(status=ExamPDFUpload.STATUS_PENDING)),
-            processing=Count('id', filter=Q(status=ExamPDFUpload.STATUS_PROCESSING)),
-            processed=Count('id', filter=Q(status=ExamPDFUpload.STATUS_PROCESSED)),
-            failed=Count('id', filter=Q(status=ExamPDFUpload.STATUS_FAILED)),
-        )
+        status_counts = self.upload_summary(upload_qs)
         pending_count = status_counts['pending'] or 0
         processing_count = status_counts['processing'] or 0
         processed_count = status_counts['processed'] or 0
@@ -217,9 +232,12 @@ class ExamTermAdmin(ModelAdmin):
         uploads = upload_qs.order_by('-uploaded_at')[:50]
         context = {
             **self.admin_site.each_context(request),
-            'title': f'Upload PDFs — {term or "New Term"}',
+            'title': f'Upload PDFs — {term or "All terms"}',
+            'status_url': (reverse('admin:exam_upload_status', args=[term_id]) if term_id is not None
+                           else reverse('admin:exams_examterm_upload_status')) + '?details=1',
             'term': term,
             'term_id': term_id,
+            'max_upload_bytes': settings.MAX_EXAM_PDF_UPLOAD_BYTES,
             'uploads': uploads,
             'status_counts': status_counts,
             'pending_count': pending_count,
@@ -251,8 +269,17 @@ class ExamTermAdmin(ModelAdmin):
 
     def change_view(self, request, object_id, form_url='', extra_context=None):
         extra_context = extra_context or {}
-        extra_context['upload_pdfs_url'] = f'/admin/exams/examterm/{object_id}/upload-pdfs/'
+        extra_context['upload_pdfs_url'] = (
+            reverse('admin:exam_upload_pdfs', args=[object_id])
+            if request.user.has_perms(['exams.add_exampdfupload', 'exams.view_exampdfupload']) else None
+        )
         return super().change_view(request, object_id, form_url, extra_context)
+
+    def get_list_display(self, request):
+        columns = super().get_list_display(request)
+        if not self.has_change_permission(request):
+            return [column for column in columns if column != 'activation_controls']
+        return columns
 
     @admin.display(description='Active')
     def active_status(self, obj):
@@ -288,7 +315,7 @@ class ExamTermAdmin(ModelAdmin):
             label,
         )
 
-    @admin.action(description='Activate selected term')
+    @admin.action(permissions=['change'], description='Activate selected term')
     def activate_selected_term(self, request, queryset):
         terms = list(queryset)
         if len(terms) != 1:
@@ -298,7 +325,7 @@ class ExamTermAdmin(ModelAdmin):
         terms[0].activate()
         messages.success(request, f'{terms[0]} is now the active exam term.')
 
-    @admin.action(description='Deactivate selected term(s)')
+    @admin.action(permissions=['change'], description='Deactivate selected term(s)')
     def deactivate_selected_terms(self, request, queryset):
         count = 0
         for term in queryset:
@@ -309,11 +336,11 @@ class ExamTermAdmin(ModelAdmin):
 
     @admin.display(description='Students')
     def student_count(self, obj):
-        return obj.student_exams.count()
+        return obj.admin_student_count
 
     @admin.display(description='PDFs')
     def pdf_count(self, obj):
-        return obj.pdf_uploads.count()
+        return obj.admin_pdf_count
 
 
 @admin.register(ExamSession)
@@ -337,7 +364,7 @@ class StudentExamAdmin(ModelAdmin):
 @admin.register(ExamPDFUpload)
 class ExamPDFUploadAdmin(ModelAdmin):
     list_display = ['original_name', 'pdf_type', 'term', 'status', 'records_created', 'records_updated', 'uploaded_at']
-    list_filter = ['term', 'status', 'pdf_type']
+    list_filter = [WorkAttentionFilter, ('term', AutocompleteSelectFilter), 'status', 'pdf_type']
     change_list_template = 'admin/exams/exampdfupload/change_list.html'
     readonly_fields = [
         'original_name',
@@ -352,11 +379,15 @@ class ExamPDFUploadAdmin(ModelAdmin):
     ]
     actions = ['retry_failed_uploads']
 
-    @admin.action(description='Retry failed PDF imports after review')
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.action(permissions=['change'], description='Retry failed PDF imports after review')
     def retry_failed_uploads(self, request, queryset):
         from django.utils import timezone
+        selected = queryset.count()
         count = queryset.filter(status='failed').update(status='pending', attempt_count=0, next_attempt_at=timezone.now(), claimed_at=None, claim_token=None, error_message='')
-        self.message_user(request, f'Queued {count} PDF(s) for retry.')
+        self.message_user(request, f'Queued {count} failed PDF(s) for retry; {selected - count} non-failed PDF(s) skipped.')
 
     def add_view(self, request, form_url='', extra_context=None):
         return redirect('admin:exams_examterm_upload_pdfs')

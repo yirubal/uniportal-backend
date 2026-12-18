@@ -5,6 +5,9 @@ from django.conf.urls.static import static
 from django.db import connections
 from django.db.utils import DatabaseError
 from django.http import JsonResponse
+from django.views.generic import TemplateView
+from apps.mcp.views import mcp_view
+from apps.mcp import staff as mcp_staff, oauth as mcp_oauth
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularSwaggerView,
@@ -31,6 +34,7 @@ def liveness_check(request):
 
 
 urlpatterns = [
+    path('', TemplateView.as_view(template_name='landing.html'), name='home'),
     path('health/', health_check, name='health-check'),
     path('live/', liveness_check, name='liveness-check'),
 
@@ -39,6 +43,19 @@ urlpatterns = [
 
     # API
     path('api/', include('apps.api.urls')),
+
+    path('mcp-staff', mcp_staff.staff_mcp, name='mcp-staff'),
+    path('mcp-staff/', mcp_staff.staff_mcp),
+    path('mcp-review/<uuid:approval_id>/', mcp_staff.review, name='mcp-review'),
+    path('mcp-oauth/', include((mcp_oauth.urlpatterns, 'oauth2_provider'), namespace='oauth2_provider')),
+    path('.well-known/oauth-authorization-server', mcp_oauth.authorization_metadata),
+    path('.well-known/oauth-protected-resource', mcp_oauth.resource_metadata),
+    path('.well-known/oauth-protected-resource/mcp-staff', mcp_oauth.resource_metadata),
+
+    # Read-only MCP connector (token in path or Authorization header)
+    path('mcp/<str:token>/', mcp_view, name='mcp'),
+    # Avoid APPEND_SLASH redirects changing MCP POST requests into GET requests.
+    path('mcp/<str:token>', mcp_view, name='mcp-no-slash'),
 
 ]
 

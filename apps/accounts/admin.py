@@ -1,4 +1,5 @@
 from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.urls import path, reverse
 from django.http import HttpResponseRedirect
 from django.db import transaction
@@ -8,6 +9,7 @@ from django.shortcuts import render, redirect
 
 from .models import Student, SubscriptionPlan, SubscriptionRequest, SiteSettings, BroadcastMessage
 from .notifications import queue_broadcast
+from .forms import BroadcastForm
 from .services import approve_subscription_request, reject_subscription_request
 
 
@@ -15,6 +17,7 @@ from .services import approve_subscription_request, reject_subscription_request
 
 @admin.register(Student)
 class StudentAdmin(ModelAdmin):
+    list_select_related = ['preferred_department']
     list_display = [
         'display_name',
         'telegram_id',
@@ -43,6 +46,7 @@ class StudentAdmin(ModelAdmin):
         'telegram_id',
         'joined_at',
         'updated_at',
+        'last_download_reset',
         'subscription_status',
         'subscription_expiry',
         'is_premium',
@@ -96,6 +100,7 @@ class StudentAdmin(ModelAdmin):
         from django.urls import path
         urls = super().get_urls()
         custom = [
+            path('broadcast/status/', self.admin_site.admin_view(self.broadcast_status_view), name='accounts_broadcast_status'),
             path(
                 'broadcast/',
                 self.admin_site.admin_view(self.broadcast_view),
@@ -104,32 +109,41 @@ class StudentAdmin(ModelAdmin):
         ]
         return custom + urls
 
+    def broadcast_history(self, request):
+        queryset = BroadcastMessage.objects.select_related('sent_by')
+        if not self.admin_site._registry[BroadcastMessage].has_view_or_change_permission(request):
+            queryset = queryset.filter(sent_by=request.user)
+        return queryset.order_by('-sent_at', '-pk')[:10]
+
+    def broadcast_status_view(self, request):
+        from django.http import JsonResponse
+        if not (request.user.has_perm('accounts.add_broadcastmessage')
+                or self.admin_site._registry[BroadcastMessage].has_view_or_change_permission(request)):
+            raise PermissionDenied
+        return JsonResponse({'broadcasts': [{
+            'id': broadcast.pk, 'total': broadcast.total_users, 'delivered': broadcast.success_count,
+            'pending': broadcast.pending_count, 'failed': broadcast.failed_count,
+        } for broadcast in self.broadcast_history(request)]})
+
     def broadcast_view(self, request):
-        """Custom admin page: compose and send a broadcast DM to all students."""
-        if request.method == 'POST':
-            message    = request.POST.get('message', '').strip()
-            parse_mode = request.POST.get('parse_mode', '')
-
-            if not message:
-                messages.error(request, 'Message cannot be empty.')
-                return redirect('admin:accounts_broadcast')
-
+        if not request.user.has_perm('accounts.add_broadcastmessage'):
+            raise PermissionDenied
+        form = BroadcastForm(request.POST if request.method == 'POST' else None, user=request.user)
+        if request.method == 'POST' and form.is_valid():
             try:
-                broadcast = queue_broadcast(message, parse_mode, request.user)
+                broadcast = queue_broadcast(form.cleaned_data['message'], form.cleaned_data['parse_mode'], request.user,
+                                            submission_token=form.cleaned_data['submission_token'])
             except ValueError as exc:
-                messages.error(request, str(exc))
+                form.add_error(None, str(exc))
+            else:
+                self.message_user(request, f'Broadcast #{broadcast.pk} is queued for {broadcast.total_users} student(s). Repeated submissions use the same broadcast.', messages.SUCCESS)
                 return redirect('admin:accounts_broadcast')
-            self.message_user(request, f'Broadcast queued for {broadcast.total_users} student(s). Delivery progress is saved.', messages.SUCCESS)
-            return redirect('admin:accounts_broadcast')
-
-        # GET — show form + recent history
-        recent_broadcasts = BroadcastMessage.objects.select_related('sent_by')[:10]
         context = {
-            **self.admin_site.each_context(request),
-            'title':             'Send Broadcast Message',
-            'opts':              Student._meta,
-            'recent_broadcasts': recent_broadcasts,
+            **self.admin_site.each_context(request), 'title': 'Send Broadcast Message',
+            'opts': Student._meta, 'form': form, 'recent_broadcasts': self.broadcast_history(request),
             'parse_mode_choices': BroadcastMessage.PARSE_CHOICES,
+            'recipient_count': Student.objects.filter(is_active=True).count(),
+            'can_view_deliveries': request.user.has_perm('bot.view_notificationdelivery') or request.user.has_perm('bot.change_notificationdelivery'),
         }
         return render(request, 'admin/accounts/broadcast.html', context)
 
@@ -146,7 +160,7 @@ class StudentAdmin(ModelAdmin):
             return f'✅ Premium ({obj.days_remaining}d left)'
         return '⬜ Free'
 
-    @admin.action(description='Deactivate Premium')
+    @admin.action(permissions=['change'], description='Deactivate Premium')
     def deactivate_premium(self, request, queryset):
         queryset.update(
             subscription_status=Student.SUBSCRIPTION_FREE,
@@ -237,7 +251,7 @@ class SubscriptionRequestAdmin(ModelAdmin):
 
     # Show pending first in list
     def get_queryset(self, request):
-        qs = super().get_queryset(request)
+        qs = super().get_queryset(request).select_related('student', 'plan', 'activated_by')
         # pending first, then by date
         from django.db.models import Case, When, IntegerField
         return qs.annotate(
@@ -262,7 +276,7 @@ class SubscriptionRequestAdmin(ModelAdmin):
             return '✅ Approved'
         return '❌ Rejected'
 
-    @admin.action(description='✅ Approve & activate selected requests')
+    @admin.action(permissions=['change'], description='✅ Approve & activate selected requests')
     def approve_requests(self, request, queryset):
         activated = 0
         selected_ids = list(queryset.values_list('pk', flat=True))
@@ -285,7 +299,7 @@ class SubscriptionRequestAdmin(ModelAdmin):
                 messages.WARNING,
             )
 
-    @admin.action(description='❌ Reject selected requests')
+    @admin.action(permissions=['change'], description='❌ Reject selected requests')
     def reject_requests(self, request, queryset):
         selected_ids = list(queryset.values_list('pk', flat=True))
         rejected = sum(reject_subscription_request(request_id) for request_id in selected_ids)
@@ -374,6 +388,8 @@ class SubscriptionPlanAdmin(ModelAdmin):
 
 @admin.register(BroadcastMessage)
 class BroadcastMessageAdmin(ModelAdmin):
+    search_fields = ['message']
+    list_select_related = ['sent_by']
     list_display  = ['truncated_message', 'sent_by', 'sent_at', 'total_users', 'success_count', 'failed_count']
     readonly_fields = ['message', 'parse_mode', 'sent_by', 'sent_at', 'total_users', 'success_count', 'failed_count']
     ordering      = ['-sent_at']

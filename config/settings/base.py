@@ -2,6 +2,7 @@ import environ
 import os
 from pathlib import Path
 from datetime import timedelta
+from django.templatetags.static import static
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -40,6 +41,8 @@ INSTALLED_APPS = [
     'apps.exams.apps.ExamsConfig',
     'apps.bot',
     'apps.api',
+    'apps.mcp',
+    'oauth2_provider',
 ]
 
 # ── Middleware ────────────────────────────────────────────────────────────────
@@ -186,6 +189,9 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 # ── Unfold Admin ──────────────────────────────────────────────────────────────
 UNFOLD = {
     'SITE_TITLE':    'UniPortal Admin',
+    'DASHBOARD_CALLBACK': 'config.admin_dashboard.dashboard',
+    'SCRIPTS': [lambda request: static('content/admin_accessibility.js')],
+    'STYLES': [lambda request: static('content/admin_accessibility.css')],
     'SITE_HEADER':   'Unity University',
     'SITE_SUBHEADER': 'Student Portal',
     'SITE_URL':      '/',
@@ -200,7 +206,7 @@ UNFOLD = {
             '300': '125 211 252',
             '400': '56 189 248',
             '500': '14 165 233',
-            '600': '2 132 199',
+            '600': '2 121 181',
             '700': '3 105 161',
             '800': '7 89 133',
             '900': '12 74 110',
@@ -210,132 +216,7 @@ UNFOLD = {
     'SIDEBAR': {
         'show_search':       True,
         'show_all_applications': False,
-        'navigation': [
-            {
-                'title': 'Students',
-                'separator': True,
-                'items': [
-                    {
-                        'title': 'Students',
-                        'icon':  'people',
-                        'link':  '/admin/accounts/student/',
-                    },
-                    {
-                        'title': 'Subscription Requests',
-                        'icon':  'payments',
-                        'link':  '/admin/accounts/subscriptionrequest/',
-                        'badge': 'apps.accounts.badge.badge_pending_requests',
-                    },
-                    {
-                        'title': 'Subscription Plans',
-                        'icon':  'card_membership',
-                        'link':  '/admin/accounts/subscriptionplan/',
-                    },
-                    {
-                        'title': 'Send Broadcast',
-                        'icon':  'campaign',
-                        'link':  '/admin/accounts/student/broadcast/',
-                    },
-                ],
-            },
-            {
-                'title': 'Content',
-                'separator': True,
-                'items': [
-                    {
-                        'title': 'Departments',
-                        'icon':  'apartment',
-                        'link':  '/admin/content/department/',
-                    },
-                    {
-                        'title': 'Courses',
-                        'icon':  'menu_book',
-                        'link':  '/admin/content/course/',
-                    },
-
-                    {
-                        'title': 'Resources',
-                        'icon':  'folder',
-                        'link':  '/admin/content/resource/',
-                    },
-                    {
-                        'title': 'File Inbox',
-                        'icon':  'inbox',
-                        'link':  '/admin/content/fileinbox/',
-                    },
-
-                    {
-                        'title': "Resource Audit",
-                        'icon':  "fact_check",
-                        'link':  "/admin/content/course/course-resource-audit/",
-                    },
-                ],
-            },
-            {
-                'title': 'Quiz',
-                'separator': True,
-                'items': [
-                    {
-                        'title': 'Exam Papers',
-                        'icon':  'description',
-                        'link':  '/admin/quiz/exampaper/',
-                    },
-                    {
-                        'title': 'Questions',
-                        'icon':  'quiz',
-                        'link':  '/admin/quiz/question/',
-                    },
-                    {
-                        'title': 'Chapters',
-                        'icon':  'menu_book',
-                        'link':  '/admin/quiz/chapter/',
-                    },
-                    {
-                        'title': 'Quiz Attempts',
-                        'icon':  'history_edu',
-                        'link':  '/admin/quiz/quizattempt/',
-                    },
-                ],
-            },
-            {
-                'title': 'Exams',
-                'separator': True,
-                'items': [
-                    {
-                        'title': 'Exam Terms',
-                        'icon': 'calendar_month',
-                        'link': '/admin/exams/examterm/',
-                    },
-                    {
-                        'title': 'Student Exams',
-                        'icon': 'assignment',
-                        'link': '/admin/exams/studentexam/',
-                    },
-                    {
-                        'title': 'PDF Uploads',
-                        'icon': 'upload_file',
-                        'link': '/admin/exams/exampdfupload/',
-                    },
-                    {
-                        'title': 'Notifications Log',
-                        'icon': 'notifications',
-                        'link': '/admin/exams/examnotificationlog/',
-                    },
-                ],
-            },
-
-            {
-                'title': 'Settings',
-                'separator': True,
-                'items': [
-                    {
-                        'title': 'Site Settings',
-                        'icon':  'settings',
-                        'link':  '/admin/accounts/sitesettings/',
-                    },
-                ],
-            },
-        ],
+        'navigation': 'config.admin_dashboard.navigation',
     },
 }
 
@@ -382,9 +263,17 @@ EXTRACTION_TIMEOUT_SECONDS = 240
 OCR_MAX_FILE_BYTES = 5 * 1024 * 1024
 AI_MAX_INPUT_CHARS = 40000
 AI_MAX_QUESTIONS = 500
+AI_MAX_CALLS_PER_JOB = env.int('AI_MAX_CALLS_PER_JOB', default=10)
+AI_QUOTA_RETRY_SECONDS = env.int('AI_QUOTA_RETRY_SECONDS', default=1800)
+if AI_MAX_CALLS_PER_JOB < 1 or AI_QUOTA_RETRY_SECONDS < 60:
+    raise ValueError('AI call limit must be positive and quota retry delay must be at least 60 seconds.')
 GEMINI_MODEL = os.environ.get('GEMINI_MODEL', 'gemini-3.1-flash-lite')
 
 RESOURCE_LINK_TTL_SECONDS = 900
+
+# Read-only MCP connector (apps/mcp). Empty MCP_TOKEN keeps the endpoint off (404).
+MCP_TOKEN = env('MCP_TOKEN', default='')
+MCP_RATE_LIMIT_PER_MINUTE = env.int('MCP_RATE_LIMIT_PER_MINUTE', default=120)
 MAX_DOCUMENT_UPLOAD_BYTES = env.int('MAX_DOCUMENT_UPLOAD_BYTES', default=100 * 1024 * 1024)
 MAX_EXAM_PDF_UPLOAD_BYTES = env.int('MAX_EXAM_PDF_UPLOAD_BYTES', default=20 * 1024 * 1024)
 
@@ -405,3 +294,27 @@ REST_FRAMEWORK['NUM_PROXIES'] = env.int('THROTTLE_NUM_PROXIES', default=0)
 
 if REST_FRAMEWORK['NUM_PROXIES'] < 0:
     raise ValueError('THROTTLE_NUM_PROXIES must be zero or a positive trusted-proxy count.')
+
+# Staff MCP is opt-in until OAuth clients and permissions have been reviewed.
+MCP_STAFF_ENABLED = env.bool('MCP_STAFF_ENABLED', default=False)
+MCP_ACTIVATION_ENABLED = env.bool('MCP_ACTIVATION_ENABLED', default=False)
+MCP_PUBLIC_ORIGIN = env('MCP_PUBLIC_ORIGIN', default='').rstrip('/')
+MCP_ALLOWED_ORIGINS = env.list('MCP_ALLOWED_ORIGINS', default=[])
+OAUTH2_PROVIDER = {
+    'OAUTH2_VALIDATOR_CLASS': 'apps.mcp.validators.StaffOAuthValidator',
+    'SCOPES': {'mcp:read': 'Read academic catalogue', 'mcp:prepare': 'Prepare pending resources', 'mcp:publish': 'Request human publication review', 'mcp:generate': 'Queue AI practice drafts (uses provider quota)', 'mcp:activate': 'Request activation of practice papers with my confirmation'},
+    'DEFAULT_SCOPES': ['mcp:read'],
+    'PKCE_REQUIRED': True,
+    'COMPLIANT_BCP_RFC9700_PKCE_METHOD': True,
+    'COMPLIANT_BCP_RFC9700_IMPLICIT_GRANT': True,
+    'COMPLIANT_BCP_RFC9700_PASSWORD_GRANT': True,
+    'COMPLIANT_BCP_RFC9700_ACCESS_TOKEN_TRANSPORT': True,
+    'ACCESS_TOKEN_EXPIRE_SECONDS': 900,
+    'ROTATE_REFRESH_TOKEN': True,
+    'REFRESH_TOKEN_REUSE_PROTECTION': True,
+    'DCR_ENABLED': True,
+    'DCR_REGISTRATION_PERMISSION_CLASSES': ['oauth2_provider.dcr.AllowAllDCRPermission'],
+    'ALLOWED_REDIRECT_URI_SCHEMES': ['https', 'http'],  # HTTP is restricted to loopback by StaffOAuthValidator.
+    'OAUTH2_RESPONSE_TYPES_SUPPORTED': ['code'],
+    'OAUTH2_GRANT_TYPES_SUPPORTED': ['authorization_code', 'refresh_token'],
+}
