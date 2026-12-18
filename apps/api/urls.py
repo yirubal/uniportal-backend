@@ -1,7 +1,9 @@
 from django.urls import path
 from . import views
+from .views.search import SearchView
 
 urlpatterns = [
+    path('search/', SearchView.as_view(), name='unified-search'),
     # Auth
     path('auth/telegram/', views.TelegramAuthView.as_view(), name='auth-telegram'),
     path('telegram/webhook/', views.TelegramWebhookView.as_view(), name='telegram-webhook'),

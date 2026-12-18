@@ -1,0 +1,304 @@
+{
+  "catalog": {
+    "courses": 117,
+    "resources": 585,
+    "papers": 585,
+    "questions": 11700
+  },
+  "measurements": [
+    {
+      "q": "CS001",
+      "ms": [
+        1649.3,
+        1609.4,
+        1558.5
+      ],
+      "counts": {
+        "courses": 1,
+        "resources": 5,
+        "practice": 5
+      }
+    },
+    {
+      "q": "recursion",
+      "ms": [
+        1613.9,
+        1749.9,
+        1821.7
+      ],
+      "counts": {
+        "courses": 0,
+        "resources": 585,
+        "practice": 585
+      }
+    },
+    {
+      "q": "recusrion",
+      "ms": [
+        2030.1,
+        1965.8,
+        1907.1
+      ],
+      "counts": {
+        "courses": 0,
+        "resources": 585,
+        "practice": 585
+      }
+    },
+    {
+      "q": "tree traversal",
+      "ms": [
+        1633.5,
+        1616.7,
+        1602.8
+      ],
+      "counts": {
+        "courses": 0,
+        "resources": 0,
+        "practice": 585
+      }
+    },
+    {
+      "q": "noexistentword",
+      "ms": [
+        1984.5,
+        1982.2,
+        2043.3
+      ],
+      "counts": {
+        "courses": 0,
+        "resources": 0,
+        "practice": 0
+      }
+    }
+  ],
+  "practice_plan": {
+    "planning_ms": 3.12,
+    "execution_ms": 1516.392,
+    "tree": {
+      "Node Type": "Sort",
+      "Actual Total Time": 1515.049,
+      "Actual Loops": 1,
+      "Actual Rows": 4,
+      "Plans": [
+        {
+          "Node Type": "Nested Loop",
+          "Actual Total Time": 1435.212,
+          "Actual Loops": 1,
+          "Actual Rows": 585,
+          "Plans": [
+            {
+              "Node Type": "Hash Join",
+              "Actual Total Time": 2.553,
+              "Actual Loops": 1,
+              "Actual Rows": 585,
+              "Plans": [
+                {
+                  "Node Type": "Hash Join",
+                  "Actual Total Time": 1.92,
+                  "Actual Loops": 1,
+                  "Actual Rows": 585,
+                  "Plans": [
+                    {
+                      "Node Type": "Seq Scan",
+                      "Relation Name": "quiz_exampaper",
+                      "Actual Total Time": 0.641,
+                      "Actual Loops": 1,
+                      "Actual Rows": 585,
+                      "Plans": []
+                    },
+                    {
+                      "Node Type": "Hash",
+                      "Actual Total Time": 0.15,
+                      "Actual Loops": 1,
+                      "Actual Rows": 117,
+                      "Plans": [
+                        {
+                          "Node Type": "Seq Scan",
+                          "Relation Name": "content_course",
+                          "Actual Total Time": 0.057,
+                          "Actual Loops": 1,
+                          "Actual Rows": 117,
+                          "Plans": []
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Node Type": "Hash",
+                  "Actual Total Time": 0.022,
+                  "Actual Loops": 1,
+                  "Actual Rows": 1,
+                  "Plans": [
+                    {
+                      "Node Type": "Seq Scan",
+                      "Relation Name": "content_department",
+                      "Actual Total Time": 0.008,
+                      "Actual Loops": 1,
+                      "Actual Rows": 1,
+                      "Plans": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "Node Type": "Index Scan",
+              "Relation Name": "quiz_question",
+              "Index Name": "quiz_question_exam_paper_id_f2e2a8f1",
+              "Actual Total Time": 0.006,
+              "Actual Loops": 585,
+              "Actual Rows": 1,
+              "Plans": []
+            },
+            {
+              "Node Type": "Limit",
+              "Actual Total Time": 0.129,
+              "Actual Loops": 585,
+              "Actual Rows": 1,
+              "Plans": [
+                {
+                  "Node Type": "Aggregate",
+                  "Actual Total Time": 0.128,
+                  "Actual Loops": 585,
+                  "Actual Rows": 1,
+                  "Plans": [
+                    {
+                      "Node Type": "Nested Loop",
+                      "Actual Total Time": 0.036,
+                      "Actual Loops": 585,
+                      "Actual Rows": 20,
+                      "Plans": [
+                        {
+                          "Node Type": "Index Scan",
+                          "Relation Name": "quiz_question",
+                          "Index Name": "quiz_question_exam_paper_id_f2e2a8f1",
+                          "Actual Total Time": 0.017,
+                          "Actual Loops": 585,
+                          "Actual Rows": 20,
+                          "Plans": []
+                        },
+                        {
+                          "Node Type": "Seq Scan",
+                          "Relation Name": "quiz_chapter",
+                          "Actual Total Time": 0.0,
+                          "Actual Loops": 11700,
+                          "Actual Rows": 0,
+                          "Plans": []
+                        }
+                      ]
+                    },
+                    {
+                      "Node Type": "Aggregate",
+                      "Actual Total Time": 0.003,
+                      "Actual Loops": 11700,
+                      "Actual Rows": 1,
+                      "Plans": [
+                        {
+                          "Node Type": "Function Scan",
+                          "Actual Total Time": 0.002,
+                          "Actual Loops": 11700,
+                          "Actual Rows": 2,
+                          "Plans": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "Node Type": "Limit",
+              "Actual Total Time": 0.024,
+              "Actual Loops": 585,
+              "Actual Rows": 1,
+              "Plans": [
+                {
+                  "Node Type": "Aggregate",
+                  "Actual Total Time": 0.023,
+                  "Actual Loops": 585,
+                  "Actual Rows": 1,
+                  "Plans": [
+                    {
+                      "Node Type": "Index Scan",
+                      "Relation Name": "quiz_question",
+                      "Index Name": "quiz_question_exam_paper_id_f2e2a8f1",
+                      "Actual Total Time": 0.012,
+                      "Actual Loops": 585,
+                      "Actual Rows": 20,
+                      "Plans": []
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Relation Name": "content_courseplacement",
+              "Actual Total Time": 0.07,
+              "Actual Loops": 1,
+              "Actual Rows": 117,
+              "Plans": []
+            }
+          ]
+        },
+        {
+          "Node Type": "CTE Scan",
+          "Actual Total Time": 1513.671,
+          "Actual Loops": 1,
+          "Actual Rows": 585,
+          "Plans": []
+        },
+        {
+          "Node Type": "Nested Loop",
+          "Actual Total Time": 1515.017,
+          "Actual Loops": 1,
+          "Actual Rows": 4,
+          "Plans": [
+            {
+              "Node Type": "Aggregate",
+              "Actual Total Time": 1514.747,
+              "Actual Loops": 1,
+              "Actual Rows": 1,
+              "Plans": [
+                {
+                  "Node Type": "CTE Scan",
+                  "Actual Total Time": 1514.323,
+                  "Actual Loops": 1,
+                  "Actual Rows": 585,
+                  "Plans": []
+                }
+              ]
+            },
+            {
+              "Node Type": "Limit",
+              "Actual Total Time": 0.265,
+              "Actual Loops": 1,
+              "Actual Rows": 4,
+              "Plans": [
+                {
+                  "Node Type": "Sort",
+                  "Actual Total Time": 0.264,
+                  "Actual Loops": 1,
+                  "Actual Rows": 4,
+                  "Plans": [
+                    {
+                      "Node Type": "CTE Scan",
+                      "Actual Total Time": 0.101,
+                      "Actual Loops": 1,
+                      "Actual Rows": 585,
+                      "Plans": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "environment": "Local disposable PostgreSQL 16 container; synthetic catalog; sequential requests, not a production load test.",
+  "date": "2026-12-19"
+}
