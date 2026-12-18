@@ -863,7 +863,7 @@ class ExamNotificationCommandTests(TestCase):
             year=2018,
             term=1,
             is_active=True,
-            exam_start_date=timezone.now().date() + timedelta(days=7),
+            exam_start_date=timezone.localdate() + timedelta(days=7),
         )
         Student.objects.create(telegram_id=1, first_name='Active One', is_active=True)
         Student.objects.create(telegram_id=2, first_name='Active Two', is_active=True)

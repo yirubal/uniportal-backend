@@ -26,3 +26,9 @@ class AuthRateThrottle(AnonRateThrottle):
 class SubscriptionRateThrottle(StudentRateThrottle):
     scope = 'subscription'
     cache = caches['throttles']
+
+
+class SearchRateThrottle(StudentRateThrottle):
+    scope = 'search'
+    rate = '60/minute'
+    cache = caches['throttles']
