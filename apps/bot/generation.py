@@ -212,7 +212,9 @@ Requested settings and source material (JSON):
     passages = source_passages(job.source_text)
     payload = {**job.generation_settings, 'count': count, 'variation': str(job.submission_token),
                'previous_questions': previous_questions, 'source_passages': passages}
-    rows = _request_question_json(settings.GEMINI_API_KEY, prompt + json.dumps(payload, ensure_ascii=False))
+    from .providers import generate_with_fallback
+    rows = generate_with_fallback(job, prompt + json.dumps(payload, ensure_ascii=False),
+        _request_question_json, lambda: _reserve_provider_call(job, GENERATION_VERSION))
     return _validate_generated_questions(resolve_source_passages(rows, passages), job.source_text, count, job.generation_settings)
 
 
@@ -228,7 +230,6 @@ def process_paper_generation(job):
         batch_count = min(BATCH_SIZE, count - offset)
         key = str(offset)
         if key not in chunks:
-            _reserve_provider_call(job, GENERATION_VERSION)
             chunks[key] = _generate_batch(job, batch_count, previous + [row['question'] for row in questions])
             if not QuestionExtraction.objects.filter(pk=job.pk, claim_token=job.claim_token).update(chunks=chunks):
                 raise RuntimeError('Generation claim was lost.')

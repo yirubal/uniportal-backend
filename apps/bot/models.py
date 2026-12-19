@@ -51,6 +51,7 @@ class QuestionExtraction(models.Model):
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     target_required = models.BooleanField(default=False, editable=False)
     source_label = models.CharField(max_length=500, blank=True)
+    last_provider = models.CharField(max_length=160, blank=True)
     provider_calls = models.PositiveIntegerField(default=0, verbose_name='Provider request attempts')
     source_hash = models.CharField(max_length=64, db_index=True)
     version = models.CharField(max_length=80)
@@ -75,3 +76,8 @@ class QuestionExtraction(models.Model):
             models.UniqueConstraint(fields=['resource'], condition=models.Q(mode='extract', resource__isnull=False),
                                     name='unique_resource_question_extract'),
         ]
+
+
+class AIProviderCooldown(models.Model):
+    provider = models.CharField(max_length=160, primary_key=True)
+    available_at = models.DateTimeField()

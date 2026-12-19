@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -252,6 +252,28 @@ class PracticePaperGenerationTests(TestCase):
         self.queue()
         self.process(return_value=rows(start=1)).assert_called_once()
         self.assertEqual(Question.objects.count(), 3)
+
+    @override_settings(GROQ_API_KEY='test')
+    def test_groq_fallback_saves_inactive_validated_drafts(self):
+        job = self.queue()
+        with patch('apps.bot.providers.groq_questions', return_value=rows()):
+            self.process(side_effect=GeminiQuotaExceeded('quota'))
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'processed')
+        self.assertEqual(job.provider_calls, 2)
+        self.assertEqual(Question.objects.filter(is_active=False).count(), 1)
+        self.assertFalse(job.exam_paper.is_active)
+
+    @override_settings(GROQ_API_KEY='test')
+    def test_both_providers_quota_schedules_retry_without_drafts(self):
+        job = self.queue()
+        with patch('apps.bot.providers.groq_questions', side_effect=GeminiQuotaExceeded()):
+            self.process(side_effect=GeminiQuotaExceeded())
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'pending')
+        self.assertEqual(job.provider_calls, 2)
+        self.assertFalse(Question.objects.exists())
+        self.assertGreater(job.next_attempt_at, timezone.now())
 
     def test_quota_waits_and_preserves_request_budget(self):
         job = self.queue()
