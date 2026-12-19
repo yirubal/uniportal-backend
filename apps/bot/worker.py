@@ -15,6 +15,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from .extractor import GeminiQuotaExceeded
+from .providers import GenerationQuotaExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +180,9 @@ def process_claimed_work(kind, pk, token):
             refresh_broadcast(row.broadcast_id)
             refresh_exam_reminder(row.exam_notification_id)
         logger.info('job_kind=%s job_id=%s claim_id=%s state=processed', kind, pk, token)
+    except GenerationQuotaExceeded:
+        fail_work(kind, pk, token, 'Generation providers are cooling down; retry scheduled.',
+                  delay=settings.AI_QUOTA_RETRY_SECONDS)
     except GeminiQuotaExceeded:
         delay = settings.AI_QUOTA_RETRY_SECONDS
         fail_work(kind, pk, token, 'Gemini quota reached; retry scheduled after cooldown.', delay=delay)

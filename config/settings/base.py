@@ -318,3 +318,5 @@ OAUTH2_PROVIDER = {
     'OAUTH2_RESPONSE_TYPES_SUPPORTED': ['code'],
     'OAUTH2_GRANT_TYPES_SUPPORTED': ['authorization_code', 'refresh_token'],
 }
+
+GROQ_MODEL = os.environ.get('GROQ_MODEL', 'openai/gpt-oss-120b')
