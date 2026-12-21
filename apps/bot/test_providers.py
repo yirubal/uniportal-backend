@@ -63,3 +63,73 @@ class ProviderTests(TestCase):
         post.return_value = Mock(status_code=200, content=b'{}')
         post.return_value.json.return_value = {'choices':[{'finish_reason':'stop','message':{'content':'{"questions": []}'}}]}
         self.assertEqual(groq_questions('prompt'), [])
+
+    @override_settings(AI_SERVICE_RETRY_SECONDS=60)
+    @patch('apps.bot.providers.groq_questions', return_value=[])
+    def test_service_failure_falls_back_and_sets_short_cooldown(self, groq):
+        from .extractor import ProviderUnavailable
+        self.gemini.side_effect = ProviderUnavailable('unavailable')
+        before = timezone.now()
+        self.assertEqual(self.call(), [])
+        self.assertEqual(self.reserve.call_count, 2)
+        cooldown = AIProviderCooldown.objects.get(pk='gemini:gemini-test')
+        self.assertLess((cooldown.available_at-before).total_seconds(), 65)
+        self.call()
+        self.assertEqual(self.gemini.call_count, 1)
+
+    @override_settings(AI_SERVICE_RETRY_SECONDS=60, AI_QUOTA_RETRY_SECONDS=1800)
+    @patch('apps.bot.providers.groq_questions')
+    def test_mixed_failure_retries_earliest_provider(self, groq):
+        from .extractor import ProviderUnavailable
+        self.gemini.side_effect = ProviderUnavailable()
+        groq.side_effect = GeminiQuotaExceeded()
+        with self.assertRaises(GenerationQuotaExceeded) as caught:
+            self.call()
+        self.assertLessEqual(caught.exception.delay, 61)
+        self.assertGreaterEqual(caught.exception.delay, 59)
+
+    @patch('apps.bot.providers.groq_questions')
+    def test_budget_failure_prevents_fallback_request(self, groq):
+        from .extractor import ProviderUnavailable
+        self.gemini.side_effect = ProviderUnavailable()
+        self.reserve.side_effect = [None, ValueError('budget exhausted')]
+        with self.assertRaisesMessage(ValueError, 'budget exhausted'):
+            self.call()
+        groq.assert_not_called()
+
+    @patch('apps.bot.providers.httpx.post')
+    def test_groq_server_errors_are_temporary_and_sanitized(self, post):
+        from .extractor import ProviderUnavailable
+        for status in (500, 502, 503, 504):
+            post.return_value = Mock(status_code=status, text='sensitive body')
+            with self.assertRaisesMessage(ProviderUnavailable, 'temporarily unavailable'):
+                groq_questions('prompt')
+
+    @patch('apps.bot.providers.httpx.post')
+    def test_groq_bad_credentials_are_not_service_failure(self, post):
+        post.return_value = Mock(status_code=401)
+        with self.assertRaises(ValueError):
+            groq_questions('prompt')
+
+
+class GeminiFailureClassificationTests(TestCase):
+    @patch('google.genai.Client')
+    def test_server_errors_and_network_timeouts_are_sanitized(self, client):
+        import httpx
+        from google.genai import errors
+        from .extractor import _request_question_json, ProviderUnavailable
+        for failure in [errors.ServerError(503, {'error': {'message': 'sensitive'}}),
+                        errors.ServerError(504, {'error': {'message': 'sensitive'}}),
+                        httpx.ReadTimeout('sensitive'), httpx.ConnectError('sensitive')]:
+            client.return_value.models.generate_content.side_effect = failure
+            with self.assertRaises(ProviderUnavailable) as caught:
+                _request_question_json('test-key', 'test-prompt')
+            self.assertNotIn('sensitive', str(caught.exception))
+
+    @patch('google.genai.Client')
+    def test_auth_errors_remain_permanent(self, client):
+        from google.genai import errors
+        from .extractor import _request_question_json
+        client.return_value.models.generate_content.side_effect = errors.ClientError(401, {'error': {'message': 'secret'}})
+        with self.assertRaises(ValueError):
+            _request_question_json('test-key', 'prompt')
