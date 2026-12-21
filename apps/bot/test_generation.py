@@ -275,6 +275,19 @@ class PracticePaperGenerationTests(TestCase):
         self.assertFalse(Question.objects.exists())
         self.assertGreater(job.next_attempt_at, timezone.now())
 
+    @override_settings(GROQ_API_KEY='test', AI_SERVICE_RETRY_SECONDS=60)
+    def test_service_outage_retries_without_saving_or_activating(self):
+        from .extractor import ProviderUnavailable
+        job = self.queue()
+        with patch('apps.bot.providers.groq_questions', side_effect=ProviderUnavailable()):
+            self.process(side_effect=ProviderUnavailable())
+        job.refresh_from_db()
+        self.assertEqual(job.status, 'pending')
+        self.assertEqual(job.provider_calls, 2)
+        self.assertFalse(Question.objects.exists())
+        self.assertFalse(job.exam_paper.is_active)
+        self.assertLess((job.next_attempt_at-timezone.now()).total_seconds(), 65)
+
     def test_quota_waits_and_preserves_request_budget(self):
         job = self.queue()
         self.process(side_effect=GeminiQuotaExceeded('quota'))

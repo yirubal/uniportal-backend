@@ -180,9 +180,9 @@ def process_claimed_work(kind, pk, token):
             refresh_broadcast(row.broadcast_id)
             refresh_exam_reminder(row.exam_notification_id)
         logger.info('job_kind=%s job_id=%s claim_id=%s state=processed', kind, pk, token)
-    except GenerationQuotaExceeded:
+    except GenerationQuotaExceeded as exc:
         fail_work(kind, pk, token, 'Generation providers are cooling down; retry scheduled.',
-                  delay=settings.AI_QUOTA_RETRY_SECONDS)
+                  delay=exc.delay or settings.AI_QUOTA_RETRY_SECONDS)
     except GeminiQuotaExceeded:
         delay = settings.AI_QUOTA_RETRY_SECONDS
         fail_work(kind, pk, token, 'Gemini quota reached; retry scheduled after cooldown.', delay=delay)

@@ -1,7 +1,8 @@
 # Practice-question generation fallback
 
 When `GROQ_API_KEY` is configured, practice generation tries Gemini first and
-uses Groq after a quota (HTTP 429) response. Existing exam-text extraction remains
+uses Groq after quota (HTTP 429), server errors (HTTP 5xx, including high-demand
+503 responses), or network connection/timeouts. Existing exam-text extraction remains
 Gemini-only. Without a Groq key, the existing generation behavior is preserved.
 
 `GROQ_MODEL` defaults to `openai/gpt-oss-120b`. Configure the key through the
@@ -9,7 +10,9 @@ runtime secret store, never Git. Apply the bot migration before running workers.
 Doxa secrets are not automatically Railway environment variables.
 
 Cooldowns are stored per provider/model in the database and shared by workers.
-They use `AI_QUOTA_RETRY_SECONDS`; both providers unavailable schedules a retry
+Quota uses `AI_QUOTA_RETRY_SECONDS`; temporary service failures use
+`AI_SERVICE_RETRY_SECONDS` (default 60 seconds). When both providers are unavailable,
+the earliest provider cooldown schedules a retry
 for the affected job without delaying unrelated extraction jobs. Existing worker
 retry and per-job request limits still apply. A fallback HTTP attempt counts
 separately. Exhausted jobs need review rather than an unlimited retry loop.

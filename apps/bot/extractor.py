@@ -1,5 +1,6 @@
 import json
 import logging
+import httpx
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,10 @@ class GeminiQuotaExceeded(Exception):
     """A quota response that the worker can retry without exposing provider data."""
 
 
+class ProviderUnavailable(Exception):
+    """Transient upstream failure with a safe, credential-free message."""
+
+
 def validate_questions(questions):
     if not isinstance(questions, list) or len(questions) > settings.AI_MAX_QUESTIONS:
         raise ValueError('AI output must be a bounded question list.')
@@ -126,6 +131,10 @@ def _request_question_json(api_key, prompt):
             model=settings.GEMINI_MODEL, contents=prompt,
             config=types.GenerateContentConfig(max_output_tokens=8000, response_mime_type='application/json'),
         )
+    except errors.ServerError:
+        raise ProviderUnavailable('Gemini temporarily unavailable; retry later.') from None
+    except (httpx.TimeoutException, httpx.NetworkError):
+        raise ProviderUnavailable('Gemini connection failed; retry later.') from None
     except errors.ClientError as exc:
         if exc.code == 429:
             raise GeminiQuotaExceeded('Gemini quota reached; waiting before retry.') from None

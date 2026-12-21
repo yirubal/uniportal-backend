@@ -1,4 +1,4 @@
-"""Quota fallback for practice generation; no source text or credentials in errors."""
+"""Quota and availability fallback for practice generation; no source text or credentials in errors."""
 import json
 from datetime import timedelta
 
@@ -6,11 +6,13 @@ import httpx
 from django.conf import settings
 from django.utils import timezone
 
-from .extractor import GeminiQuotaExceeded
+from .extractor import GeminiQuotaExceeded, ProviderUnavailable
 
 
 class GenerationQuotaExceeded(Exception):
-    pass
+    def __init__(self, message, delay=None):
+        self.delay = delay
+        super().__init__(message)
 
 
 def groq_questions(prompt):
@@ -24,8 +26,10 @@ def groq_questions(prompt):
                       {'role': 'system', 'content': 'Return a JSON object with a questions array. Wrap the requested question array in that object.'},
                       {'role': 'user', 'content': prompt}]}, timeout=60,
         )
-    except httpx.HTTPError:
-        raise RuntimeError('Groq connection failed; retry later.') from None
+    except (httpx.TimeoutException, httpx.NetworkError):
+        raise ProviderUnavailable('Groq connection failed; retry later.') from None
+    if 500 <= response.status_code < 600:
+        raise ProviderUnavailable('Groq temporarily unavailable; retry later.')
     if response.status_code == 429:
         raise GeminiQuotaExceeded('Groq quota reached.')
     if response.status_code != 200:
@@ -52,16 +56,23 @@ def generate_with_fallback(job, prompt, gemini_request, reserve):
         return gemini_request(settings.GEMINI_API_KEY, prompt)
     providers = [('gemini', settings.GEMINI_MODEL, lambda: gemini_request(settings.GEMINI_API_KEY, prompt)),
                  ('groq', settings.GROQ_MODEL, lambda: groq_questions(prompt))]
+    retry_times = []
     for name, model, request in providers:
         key = f'{name}:{model}'
-        if AIProviderCooldown.objects.filter(pk=key, available_at__gt=timezone.now()).exists():
+        cooldown = AIProviderCooldown.objects.filter(pk=key, available_at__gt=timezone.now()).first()
+        if cooldown:
+            retry_times.append(cooldown.available_at)
             continue
         reserve()  # Each actual HTTP attempt consumes the job budget, including fallback.
         QuestionExtraction.objects.filter(pk=job.pk, claim_token=job.claim_token).update(last_provider=key)
         try:
             return request()
-        except GeminiQuotaExceeded:
-            until = timezone.now() + timedelta(seconds=settings.AI_QUOTA_RETRY_SECONDS)
+        except (GeminiQuotaExceeded, ProviderUnavailable) as exc:
+            delay = (settings.AI_QUOTA_RETRY_SECONDS if isinstance(exc, GeminiQuotaExceeded)
+                     else settings.AI_SERVICE_RETRY_SECONDS)
+            until = timezone.now() + timedelta(seconds=delay)
             AIProviderCooldown.objects.get_or_create(provider=key, defaults={'available_at': until})
             AIProviderCooldown.objects.filter(pk=key, available_at__lt=until).update(available_at=until)
-    raise GenerationQuotaExceeded('Generation providers are cooling down; retry scheduled.')
+            retry_times.append(AIProviderCooldown.objects.get(pk=key).available_at)
+    delay = max(1, int((min(retry_times) - timezone.now()).total_seconds()) + 1)
+    raise GenerationQuotaExceeded('Generation providers are cooling down; retry scheduled.', delay=delay)
